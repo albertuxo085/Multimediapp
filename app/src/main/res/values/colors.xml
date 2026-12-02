@@ -1,0 +1,11 @@
+<resources>
+    <!-- Multimediapp: siempre en modo oscuro. Colores sacados del logo (lima, verde, azul cielo, índigo). -->
+    <color name="bg">#0D0F12</color>
+    <color name="bg_card">#171A1F</color>
+    <color name="accent">#1E9BE0</color>
+    <color name="accent_light">#6FCBF5</color>
+    <color name="accent_green">#8BC34A</color>
+    <color name="warn">#E65100</color>
+    <color name="text_main">#FFFFFF</color>
+    <color name="text_dim">#9AA5AE</color>
+</resources>

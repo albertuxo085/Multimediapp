@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Multimediapp</string>
+    <string name="app_subtitle">Servicio multimedia</string>
+    <string name="app_author" translatable="false">Alberto Marín</string>
+</resources>

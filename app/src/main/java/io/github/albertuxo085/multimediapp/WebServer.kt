@@ -1,0 +1,342 @@
+/*
+ * Multimediapp — Servicio multimedia para Android TV.
+ * Copyright (c) 2026 Alberto Marín. Licencia MIT (ver LICENSE).
+ */
+package io.github.albertuxo085.multimediapp
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
+import android.util.Log
+import fi.iki.elonen.NanoHTTPD
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.concurrent.CopyOnWriteArraySet
+
+/** Avisos dentro de la app cuando cambian los archivos de una carpeta (subida o borrado por web). */
+object FileEvents {
+    private val listeners = CopyOnWriteArraySet<(File) -> Unit>()
+    private val main = Handler(Looper.getMainLooper())
+    fun add(l: (File) -> Unit) { listeners.add(l) }
+    fun remove(l: (File) -> Unit) { listeners.remove(l) }
+    fun changed(dir: File) { main.post { listeners.forEach { it(dir) } } }
+}
+
+/**
+ * Web de gestión del pendrive: ver, subir y borrar archivos desde un navegador de la red local.
+ * Solo acepta conexiones de direcciones privadas (LAN) y solo dentro de las unidades USB.
+ */
+class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
+
+    companion object {
+        const val PORT = 8080
+        private const val TAG = "Multimediapp"
+
+        /** IPv4 local de la tele (Wi-Fi o Ethernet), o null si no hay red. */
+        fun localIp(): String? = try {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .firstOrNull { it.isSiteLocalAddress }?.hostAddress
+        } catch (_: Exception) { null }
+
+        fun url(): String? = localIp()?.let { "http://$it:$PORT" }
+    }
+
+    override fun serve(s: IHTTPSession): Response {
+        if (!isLan(s.remoteIpAddress)) return text(Response.Status.FORBIDDEN, "Solo desde la red local")
+        return try {
+            WebAuth.init(ctx)
+            val mode = WebAuth.mode()
+            // Rutas públicas: logo, configuración inicial y acceso
+            when {
+                s.method == Method.GET && s.uri == "/logo.png" -> return logo()
+                s.method == Method.GET && s.uri == "/api/state" -> return json(JSONObject().put("mode", mode.name.lowercase()))
+                s.method == Method.GET && s.uri == "/setup" ->
+                    return if (mode == WebAuth.Mode.UNSET) asset("web/setup.html") else redirect("/")
+                s.method == Method.POST && s.uri == "/api/setup" -> return setup(s)
+                s.method == Method.GET && s.uri == "/login" ->
+                    return if (mode == WebAuth.Mode.PASSWORD) asset("web/login.html") else redirect("/")
+                s.method == Method.POST && s.uri == "/api/login" -> return login(s)
+                s.method == Method.POST && s.uri == "/api/logout" -> return logout(s)
+            }
+            // Recién instalada: primero hay que elegir cómo se accede
+            if (mode == WebAuth.Mode.UNSET) {
+                return if (s.uri.startsWith("/api/")) error(Response.Status.FORBIDDEN, "Falta la configuración inicial") else redirect("/setup")
+            }
+            // Con contraseña, todo lo demás exige sesión iniciada (sin contraseña, userFor() siempre deja pasar)
+            val user = WebAuth.userFor(s.cookies.read(WebAuth.COOKIE))
+            if (user == null) {
+                return if (s.uri.startsWith("/api/")) error(Response.Status.UNAUTHORIZED, "Sesión caducada: vuelve a entrar")
+                else redirect("/login")
+            }
+            currentUser.set(user)
+            when {
+                s.method == Method.GET && (s.uri == "/" || s.uri == "/index.html") -> page()
+                s.method == Method.GET && s.uri == "/api/me" -> json(JSONObject().put("user", user).put("mode", mode.name.lowercase()))
+                s.method == Method.GET && s.uri == "/api/list" -> list(s.parms["path"].orEmpty())
+                s.method == Method.GET && s.uri == "/api/download" -> download(s.parms["path"].orEmpty())
+                s.method == Method.GET && s.uri == "/api/thumb" -> thumb(s.parms["path"].orEmpty())
+                s.method == Method.PUT && s.uri == "/api/upload" -> upload(s)
+                s.method == Method.POST && s.uri == "/api/delete" -> delete(s.parms["path"].orEmpty())
+                s.method == Method.POST && s.uri == "/api/rename" -> rename(s.parms["path"].orEmpty(), s.parms["name"].orEmpty())
+                s.method == Method.POST && s.uri == "/api/mkdir" -> mkdir(s.parms["dir"].orEmpty(), s.parms["name"].orEmpty())
+                else -> text(Response.Status.NOT_FOUND, "No encontrado")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error web en ${s.uri}", e)
+            error(Response.Status.INTERNAL_ERROR, e.message ?: "Error interno")
+        }
+    }
+
+    // ---------- Rutas ----------
+
+    private val currentUser = ThreadLocal<String>()
+    private fun who() = currentUser.get() ?: "?"
+
+    private fun page() = asset("web/index.html")
+
+    private fun asset(name: String): Response {
+        val html = ctx.assets.open(name).bufferedReader().use { it.readText() }
+        return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
+            .apply { addHeader("Cache-Control", "no-store") }
+    }
+
+    private fun login(s: IHTTPSession): Response {
+        s.parseBody(HashMap())   // lee el formulario (user, pass) del cuerpo del POST
+        val ip = s.remoteIpAddress ?: "?"
+        WebAuth.lockedMinutes(ip).let { if (it > 0) return error(Response.Status.FORBIDDEN, "Demasiados intentos fallidos. Espera $it min.") }
+        val r = WebAuth.login(ip, s.parms["user"].orEmpty(), s.parms["pass"].orEmpty())
+        if (r == null) {
+            Log.w(TAG, "Web: acceso fallido de $ip (usuario '${s.parms["user"].orEmpty().take(30)}')")
+            Thread.sleep(800)   // frena los intentos a ciegas
+            val lock = WebAuth.lockedMinutes(ip)
+            return error(Response.Status.UNAUTHORIZED,
+                if (lock > 0) "Demasiados intentos fallidos. Espera $lock min." else "Usuario o contraseña incorrectos")
+        }
+        Log.i(TAG, "Web: acceso de ${r.second} desde $ip")
+        val maxAge = WebAuth.SESSION_MS / 1000
+        return json(JSONObject().put("ok", true).put("user", r.second)).apply {
+            addHeader("Set-Cookie", "${WebAuth.COOKIE}=${r.first}; Path=/; Max-Age=$maxAge; HttpOnly; SameSite=Strict")
+        }
+    }
+
+    private fun redirect(to: String): Response =
+        newFixedLengthResponse(Response.Status.REDIRECT_SEE_OTHER, "text/plain", "").apply { addHeader("Location", to) }
+
+    /** Configuración inicial: "open" (sin usuario) o "password" (usuario y contraseña). Solo mientras está sin configurar. */
+    private fun setup(s: IHTTPSession): Response {
+        s.parseBody(HashMap())
+        if (WebAuth.mode() != WebAuth.Mode.UNSET) return error(Response.Status.FORBIDDEN, "El acceso ya está configurado. Para cambiarlo, restablécelo desde la tele.")
+        return when (s.parms["mode"]) {
+            "open" -> {
+                WebAuth.setupOpen()
+                Log.i(TAG, "Web: configurada sin contraseña desde ${s.remoteIpAddress}")
+                json(JSONObject().put("ok", true))
+            }
+            "password" -> {
+                WebAuth.setupPassword(s.parms["user"].orEmpty(), s.parms["pass"].orEmpty())?.let { return error(Response.Status.BAD_REQUEST, it) }
+                Log.i(TAG, "Web: configurada con usuario desde ${s.remoteIpAddress}")
+                // Se entra directamente con la cuenta recién creada
+                val r = WebAuth.login(s.remoteIpAddress ?: "?", s.parms["user"].orEmpty(), s.parms["pass"].orEmpty())
+                json(JSONObject().put("ok", true)).apply {
+                    if (r != null) addHeader("Set-Cookie", "${WebAuth.COOKIE}=${r.first}; Path=/; Max-Age=${WebAuth.SESSION_MS / 1000}; HttpOnly; SameSite=Strict")
+                }
+            }
+            else -> error(Response.Status.BAD_REQUEST, "Modo no válido")
+        }
+    }
+
+    private fun logout(s: IHTTPSession): Response {
+        WebAuth.logout(s.cookies.read(WebAuth.COOKIE))
+        return json(JSONObject().put("ok", true)).apply {
+            addHeader("Set-Cookie", "${WebAuth.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
+        }
+    }
+
+    private fun logo(): Response {
+        val bytes = ctx.resources.openRawResource(R.drawable.logo).use { it.readBytes() }
+        return newFixedLengthResponse(Response.Status.OK, "image/png", bytes.inputStream(), bytes.size.toLong())
+    }
+
+    private fun list(path: String): Response {
+        val roots = roots()
+        val out = JSONObject()
+        out.put("roots", JSONArray(roots.map { JSONObject().put("name", it.name).put("path", it.path) }))
+        val dir = when {
+            path.isNotEmpty() -> resolve(path) ?: return error(Response.Status.BAD_REQUEST, "Ruta no válida")
+            roots.size == 1 -> roots[0]
+            else -> null
+        }
+        if (dir == null) return json(out.put("path", "").put("entries", JSONArray()))
+        if (!dir.isDirectory) return error(Response.Status.NOT_FOUND, "La carpeta no existe")
+
+        val root = UsbStorage.rootOf(dir, roots)!!
+        val st = StatFs(root.path)
+        out.put("path", dir.path)
+            .put("display", "USB" + dir.path.removePrefix(root.path).ifEmpty { "/" })
+            .put("parent", if (dir.path == root.path) (if (roots.size > 1) "" else null) else dir.parent)
+            .put("free", st.availableBytes)
+            .put("total", st.totalBytes)
+        val entries = JSONArray()
+        for (e in UsbStorage.list(dir, includeOther = true)) {
+            entries.put(JSONObject()
+                .put("name", e.file.name)
+                .put("path", e.file.path)
+                .put("type", e.type.name.lowercase())
+                .put("size", if (e.file.isFile) e.file.length() else 0)
+                .put("modified", e.file.lastModified()))
+        }
+        return json(out.put("entries", entries))
+    }
+
+    private fun upload(s: IHTTPSession): Response {
+        val dir = resolve(s.parms["dir"].orEmpty())?.takeIf { it.isDirectory }
+            ?: return error(Response.Status.BAD_REQUEST, "Carpeta no válida")
+        val name = cleanName(s.parms["name"].orEmpty()) ?: return error(Response.Status.BAD_REQUEST, "Nombre no válido")
+        val len = s.headers["content-length"]?.toLongOrNull() ?: return error(Response.Status.BAD_REQUEST, "Falta el tamaño")
+        if (StatFs(dir.path).availableBytes < len + 1_000_000) return error(Response.Status.BAD_REQUEST, "No hay espacio suficiente en el pendrive")
+
+        // Se escribe en un archivo oculto y se renombra al terminar: la tele no ve vídeos a medias
+        val part = File(dir, ".$name.part")
+        val dest = File(dir, name)
+        var left = len
+        try {
+            FileOutputStream(part).use { out ->
+                val buf = ByteArray(256 * 1024)
+                val input = s.inputStream
+                while (left > 0) {
+                    val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    left -= n
+                }
+                out.fd.sync()
+            }
+            if (left > 0) throw IllegalStateException("Subida incompleta")
+            if (dest.exists()) dest.delete()
+            if (!part.renameTo(dest)) throw IllegalStateException("No se pudo guardar el archivo")
+        } catch (e: Exception) {
+            part.delete()
+            throw e
+        }
+        Log.i(TAG, "Web: ${who()} subió ${dest.path} ($len bytes)")
+        FileEvents.changed(dir)
+        return json(JSONObject().put("ok", true).put("name", name))
+    }
+
+    // Miniaturas JPEG para la vista de la web (caché en memoria; máx. 2 a la vez para no saturar la tele)
+    private val thumbs = object : android.util.LruCache<String, ByteArray>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
+    private val thumbSlots = java.util.concurrent.Semaphore(2)
+
+    private fun thumb(path: String): Response {
+        val f = resolve(path)?.takeIf { it.isFile } ?: return error(Response.Status.NOT_FOUND, "El archivo no existe")
+        val key = f.path + ":" + f.lastModified()
+        val bytes = thumbs.get(key) ?: run {
+            thumbSlots.acquire()
+            try {
+                thumbs.get(key) ?: ThumbLoader.thumbnail(f, UsbStorage.typeOf(f), 480, 270)?.let { bmp ->
+                    val out = java.io.ByteArrayOutputStream()
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+                    bmp.recycle()
+                    out.toByteArray().also { thumbs.put(key, it) }
+                }
+            } finally { thumbSlots.release() }
+        } ?: return error(Response.Status.NOT_FOUND, "Sin miniatura")
+        val r = newFixedLengthResponse(Response.Status.OK, "image/jpeg", bytes.inputStream(), bytes.size.toLong())
+        r.addHeader("Cache-Control", "max-age=86400")
+        return r
+    }
+
+    /** Descarga de un archivo del pendrive al PC. */
+    private fun download(path: String): Response {
+        val f = resolve(path)?.takeIf { it.isFile } ?: return error(Response.Status.NOT_FOUND, "El archivo no existe")
+        val mime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
+        val r = newFixedLengthResponse(Response.Status.OK, mime, f.inputStream(), f.length())
+        // Nombre con acentos/espacios: versión ASCII de respaldo + versión UTF-8 (RFC 5987)
+        val ascii = f.name.map { if (it.code in 32..126 && it != '"' && it != '\\') it else '_' }.joinToString("")
+        val utf8 = java.net.URLEncoder.encode(f.name, "UTF-8").replace("+", "%20")
+        r.addHeader("Content-Disposition", "attachment; filename=\"$ascii\"; filename*=UTF-8''$utf8")
+        Log.i(TAG, "Web: ${who()} descargó ${f.path}")
+        return r
+    }
+
+    private fun delete(path: String): Response {
+        val f = resolve(path) ?: return error(Response.Status.BAD_REQUEST, "Ruta no válida")
+        if (roots().any { it.path == f.path }) return error(Response.Status.BAD_REQUEST, "No se puede borrar la unidad")
+        val ok = if (f.isDirectory) (f.list()?.isEmpty() == true && f.delete()) else f.delete()
+        if (!ok) return error(Response.Status.BAD_REQUEST, if (f.isDirectory) "Solo se pueden borrar carpetas vacías" else "No se pudo borrar")
+        Log.i(TAG, "Web: ${who()} borró ${f.path}")
+        f.parentFile?.let { FileEvents.changed(it) }
+        return json(JSONObject().put("ok", true))
+    }
+
+    /** Cambia el nombre de un archivo o carpeta dentro de la misma carpeta. */
+    private fun rename(path: String, name: String): Response {
+        val f = resolve(path)?.takeIf { it.exists() } ?: return error(Response.Status.NOT_FOUND, "El archivo no existe")
+        if (roots().any { it.path == f.path }) return error(Response.Status.BAD_REQUEST, "No se puede renombrar la unidad")
+        val n = cleanName(name) ?: return error(Response.Status.BAD_REQUEST, "Nombre no válido")
+        val dir = f.parentFile ?: return error(Response.Status.BAD_REQUEST, "Ruta no válida")
+        val dest = File(dir, n)
+        if (dest.path == f.path) return json(JSONObject().put("ok", true))
+        // En NTFS/FAT solo cambian mayúsculas: se pasa por un nombre temporal
+        val sameIgnoringCase = dest.path.equals(f.path, ignoreCase = true)
+        if (dest.exists() && !sameIgnoringCase) return error(Response.Status.BAD_REQUEST, "Ya existe un archivo con ese nombre")
+        val ok = if (sameIgnoringCase) {
+            val tmp = File(dir, ".renombrando_${System.currentTimeMillis()}")
+            f.renameTo(tmp) && tmp.renameTo(dest)
+        } else f.renameTo(dest)
+        if (!ok) return error(Response.Status.BAD_REQUEST, "No se pudo cambiar el nombre")
+        Log.i(TAG, "Web: ${who()} renombró ${f.path} -> ${dest.name}")
+        FileEvents.changed(dir)
+        return json(JSONObject().put("ok", true).put("name", n))
+    }
+
+    private fun mkdir(dirPath: String, name: String): Response {
+        val dir = resolve(dirPath)?.takeIf { it.isDirectory } ?: return error(Response.Status.BAD_REQUEST, "Carpeta no válida")
+        val n = cleanName(name) ?: return error(Response.Status.BAD_REQUEST, "Nombre no válido")
+        val f = File(dir, n)
+        if (!f.mkdir()) return error(Response.Status.BAD_REQUEST, "No se pudo crear la carpeta")
+        FileEvents.changed(dir)
+        return json(JSONObject().put("ok", true))
+    }
+
+    // ---------- Seguridad y utilidades ----------
+
+    private fun roots(): List<File> = UsbStorage.findUsbRoots(ctx).map { it.canonicalFile }
+
+    /** Solo rutas dentro de un pendrive montado. */
+    private fun resolve(path: String): File? {
+        if (path.isEmpty()) return null
+        val f = File(path).canonicalFile
+        return f.takeIf { UsbStorage.rootOf(it, roots()) != null }
+    }
+
+    private fun cleanName(raw: String): String? {
+        val n = raw.trim()
+        if (n.isEmpty() || n.startsWith(".") || n.contains('/') || n.contains('\\') || n.length > 200) return null
+        if (n.any { it < ' ' || it in "<>:\"|?*" }) return null
+        return n
+    }
+
+    private fun isLan(ip: String?): Boolean {
+        if (ip == null) return false
+        if (ip == "127.0.0.1" || ip == "::1" || ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("fe80")) return true
+        if (ip.startsWith("172.")) return ip.split(".").getOrNull(1)?.toIntOrNull() in 16..31
+        return false
+    }
+
+    private fun json(o: JSONObject) = newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", o.toString())
+    private fun text(st: Response.Status, msg: String) = newFixedLengthResponse(st, "text/plain; charset=utf-8", msg)
+    private fun error(st: Response.Status, msg: String) =
+        newFixedLengthResponse(st, "application/json; charset=utf-8", JSONObject().put("error", msg).toString())
+}

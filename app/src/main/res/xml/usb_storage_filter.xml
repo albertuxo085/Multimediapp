@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Clase 8 = USB Mass Storage -->
+    <usb-device class="8" />
+</resources>

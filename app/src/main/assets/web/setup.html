@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- Multimediapp · Servicio multimedia para Android TV. Copyright (c) 2026 Alberto Marín · Licencia MIT. -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="Alberto Marín">
+<meta name="color-scheme" content="dark">
+<title>Multimediapp · Configuración inicial</title>
+<style>
+  :root { --bg:#0d0f12; --card:#171a1f; --card2:#1d2127; --line:#2a3038; --teal:#1e9be0; --teal-l:#6fcbf5; --lime:#8bc34a; --indigo:#3f51b5; --text:#ffffff; --dim:#9aa5ae; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text);
+         font:15px/1.5 "Montserrat", "Segoe UI", system-ui, sans-serif; }
+  .hero { position:relative; overflow:hidden; padding:34px 48px 112px;
+          background:radial-gradient(ellipse 70% 90% at 72% 35%, #333c47 0%, #1a1e24 45%, #0b0d10 80%); }
+  .brand { display:flex; align-items:center; gap:22px; flex-wrap:wrap; position:relative; z-index:1; }
+  .hero .brand img { height:48px; width:48px; display:block; }
+  .hero .name { font-size:30px; font-weight:800; letter-spacing:-.3px; }
+  .hero h1 { color:var(--teal-l); font-weight:800; font-size:clamp(20px, 2.6vw, 30px); line-height:1.15; margin:0;
+             padding-left:22px; border-left:2px solid rgba(111,203,245,.45); }
+  .hero .deco { position:absolute; right:4%; top:-18%; height:150%; width:auto; opacity:.16; z-index:0; pointer-events:none; }
+  .wave { position:absolute; left:0; right:0; bottom:-1px; width:100%; height:90px; display:block; }
+
+  main { flex:1; display:flex; align-items:flex-start; justify-content:center; padding:30px 16px 50px; }
+  form { width:100%; max-width:380px; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:28px 28px 24px; }
+  form h2 { margin:0 0 4px; font-size:22px; font-weight:800; }
+  form h2::before { content:""; display:inline-block; width:6px; height:20px; background:var(--teal); border-radius:3px; margin-right:10px; vertical-align:-2px; }
+  form p { margin:0 0 20px; color:var(--dim); font-size:14px; }
+  label { display:block; font-size:12px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.8px; margin:14px 0 6px; }
+  input { width:100%; padding:11px 14px; border-radius:10px; border:1.5px solid var(--line); background:var(--card2);
+          color:var(--text); font:inherit; outline:none; transition:.15s; }
+  input:focus { border-color:var(--teal-l); }
+  .pw { position:relative; }
+  .pw button { position:absolute; right:6px; top:50%; transform:translateY(-50%); background:none; border:none; color:var(--dim);
+               cursor:pointer; font-size:13px; padding:6px 8px; }
+  .pw button:hover { color:var(--teal-l); }
+  button.go { width:100%; margin-top:22px; padding:12px; border:none; border-radius:999px; background:var(--teal); color:#fff;
+              font:inherit; font-weight:700; font-size:15px; cursor:pointer; transition:.15s; }
+  button.go:hover { background:#3aaee8; }
+  button.go:disabled { opacity:.6; cursor:wait; }
+  .err { margin-top:14px; color:#ffb38a; font-size:14px; min-height:20px; }
+
+  footer svg { display:block; width:100%; height:70px; }
+  footer .f { background:linear-gradient(90deg,#8bc34a,#1e9be0 55%,#3f51b5); color:#e9fbfb; text-align:center; font-size:13px; padding:4px 16px 18px; font-weight:600; }
+  @media (max-width:640px) { .hero { padding:24px 20px 96px; } .hero h1 { border-left:none; padding-left:0; } }
+  .wrap { width:100%; max-width:860px; }
+  .wrap > h2 { margin:0 0 6px; font-size:24px; font-weight:800; }
+  .wrap > p { color:var(--dim); margin:0 0 20px; }
+  .opts { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:18px; }
+  .opt { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:24px; display:flex; flex-direction:column; }
+  .opt h3 { margin:0 0 4px; font-size:18px; }
+  .opt > p { color:var(--dim); font-size:14px; margin:0 0 6px; flex:0; }
+  .opt .go { margin-top:auto; }
+  form.opt .go { margin-top:22px; }
+  .go.alt { background:transparent; border:1.5px solid var(--teal); color:var(--teal-l); }
+  .go.alt:hover { background:var(--teal); color:#fff; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <img class="deco" src="/logo.png" alt="">
+  <div class="brand">
+    <img src="/logo.png" alt="">
+    <span class="name">Multimediapp</span>
+    <h1>Servicio multimedia</h1>
+  </div>
+  <svg class="wave" viewBox="0 0 1440 90" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="g1" x1="0" x2="1"><stop offset="0" stop-color="#8bc34a"/><stop offset=".55" stop-color="#1e9be0"/><stop offset="1" stop-color="#3f51b5"/></linearGradient></defs>
+    <path d="M0,62 C380,64 820,58 1120,34 C1260,23 1360,10 1440,0 L1440,90 L0,90 Z" fill="url(#g1)"/>
+    <path d="M0,80 C420,80 860,74 1160,54 C1290,46 1380,36 1440,30 L1440,90 L0,90 Z" fill="#0d0f12"/>
+  </svg>
+</header>
+<main>
+  <div class="wrap">
+    <h2>Configuración inicial</h2>
+    <p>Elige cómo se entra en esta web para gestionar los vídeos de la televisión. Se puede cambiar más adelante
+       restableciendo el acceso desde la propia tele (botón <b>Acceso web</b>).</p>
+    <div class="opts">
+      <form id="fp" class="opt" autocomplete="off">
+        <h3>🔒 Con usuario y contraseña</h3>
+        <p>Recomendado si la red la usa más gente.</p>
+        <label for="u">Usuario</label>
+        <input id="u" autocomplete="username" maxlength="32" required>
+        <label for="p">Contraseña (mínimo 6 caracteres)</label>
+        <input id="p" type="password" autocomplete="new-password" minlength="6" required>
+        <label for="p2">Repite la contraseña</label>
+        <input id="p2" type="password" autocomplete="new-password" minlength="6" required>
+        <button class="go">Crear acceso</button>
+      </form>
+      <div class="opt">
+        <h3>🔓 Sin contraseña</h3>
+        <p>Cualquier equipo de la red local podrá ver, subir, descargar y borrar vídeos sin identificarse.</p>
+        <button class="go alt" id="open">Entrar sin contraseña</button>
+      </div>
+    </div>
+    <div class="err" id="err"></div>
+  </div>
+</main>
+<footer>
+  <svg viewBox="0 0 1440 70" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#8bc34a"/><stop offset=".55" stop-color="#1e9be0"/><stop offset="1" stop-color="#3f51b5"/></linearGradient></defs>
+    <path d="M0,46 C400,48 840,44 1130,24 C1270,14 1370,6 1440,0 L1440,70 L0,70 Z" fill="url(#g2)"/>
+  </svg>
+  <div class="f">Multimediapp · Servicio multimedia · Alberto Marín</div>
+</footer>
+<script>
+  const $ = id => document.getElementById(id);
+  async function send(body) {
+    $("err").textContent = "";
+    try {
+      const r = await fetch("/api/setup", { method:"POST", body:new URLSearchParams(body) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { location.href = "/"; return; }
+      $("err").textContent = j.error || "No se pudo guardar";
+    } catch { $("err").textContent = "No hay conexión con la tele"; }
+  }
+  $("fp").onsubmit = e => {
+    e.preventDefault();
+    if ($("p").value !== $("p2").value) { $("err").textContent = "Las contraseñas no coinciden"; return; }
+    send({ mode:"password", user:$("u").value, pass:$("p").value });
+  };
+  $("open").onclick = () => {
+    if (confirm("Cualquier equipo de la red podrá gestionar los vídeos sin contraseña. ¿Continuar?")) send({ mode:"open" });
+  };
+</script>
+</body>
+</html>
