@@ -66,6 +66,13 @@ Reproduce en bucle el pendrive o el almacenamiento interno de la tele y gestiona
 
 > **Consejo:** reserva la IP de la tele en el DHCP del router para que la dirección de la web no cambie.
 
+## Actualizaciones
+
+La app comprueba una vez al día (y cada vez que se abre) si hay una versión nueva en **Releases**. Si la hay, muestra una notificación y, al abrirla, ofrece **Actualizar**: descarga el APK y abre el instalador de Android.
+- La primera vez pide permitir *Instalar aplicaciones desconocidas* para Multimediapp.
+- Solo se instalan APK firmados con la misma clave que la versión instalada.
+- Para publicar una versión: sube `versionName`/`versionCode`, crea una release con la etiqueta `vX.Y.Z` y adjunta el APK firmado.
+
 ## Compilar
 
 Requiere JDK 17 o 21 y Android SDK 34.
@@ -81,7 +88,7 @@ Las imágenes (logo, banner, icono y fondo de la cabecera) se generan con
 `branding/logo.png` y `app/src/main/res/drawable-nodpi/logo.png`.
 
 ## Privacidad y seguridad
-- Sin cuentas, sin nube, sin anuncios ni telemetría: los vídeos van directamente del navegador a la tele.
+- Sin cuentas, sin nube, sin anuncios ni telemetría (solo consulta las releases de GitHub para avisar de versiones nuevas): los vídeos van directamente del navegador a la tele.
 - La web solo responde a direcciones de red local (10.x, 172.16-31.x, 192.168.x).
 - Si eliges **sin contraseña**, cualquiera de tu red podrá gestionar los vídeos.
 

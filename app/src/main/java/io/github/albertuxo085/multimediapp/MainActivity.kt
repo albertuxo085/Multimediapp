@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -56,6 +57,8 @@ class MainActivity : AppCompatActivity() {
     private var waitingTries = 0
     private var waiting = false
     private var askedStorage = false               // permiso de archivos pedido en esta apertura
+    private var updateChecked = false               // actualizaciones consultadas en esta apertura
+    private var updateOffered = false               // diálogo de actualización ya mostrado
     private var storageBlocked = false              // Android ya no muestra la ventana (Denegar + "no volver a preguntar")
 
     // Cambios en caliente de pendrives mientras la app está abierta
@@ -122,6 +125,8 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Desde la notificación de actualización: volver a ofrecerla
+        if (intent.getBooleanExtra(Updater.EXTRA_UPDATE, false)) updateOffered = false
         handleIntent(intent)
     }
 
@@ -153,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         else {
             maybeAskOverlay()
             if (msgPanel.visibility == View.VISIBLE && !waiting) refresh()
+            checkUpdate()
         }
     }
 
@@ -370,6 +376,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 2) { maybeAskOverlay(); return }   // notificaciones: seguir con el siguiente permiso
         if (UsbStorage.hasStorageAccess(this)) {
             refresh()
             maybeAskOverlay()
@@ -385,8 +392,15 @@ class MainActivity : AppCompatActivity() {
      * al conectar un pendrive. Si el televisor no tiene esa pantalla, queda el aviso del pie.
      */
     private fun maybeAskOverlay() {
-        if (UsbStorage.canAutoOpen(this)) return
         val prefs = getSharedPreferences("permisos", MODE_PRIVATE)
+        // Android 13+: permiso de notificaciones (aviso de actualizaciones), una sola vez
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notifAsked", false) &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("notifAsked", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+            return
+        }
+        if (UsbStorage.canAutoOpen(this)) return
         if (prefs.getBoolean("overlayAsked", false)) return
         prefs.edit().putBoolean("overlayAsked", true).apply()
         AlertDialog.Builder(this)
@@ -401,6 +415,65 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Ahora no", null)
             .show()
+    }
+
+    // ---------- Actualizaciones ----------
+
+    /** Consulta GitHub una vez por apertura y ofrece la versión nueva si la hay. */
+    private fun checkUpdate() {
+        if (updateChecked) { Updater.pending(this)?.let { offerUpdate(it) }; return }
+        updateChecked = true
+        Thread {
+            val r = Updater.check(applicationContext) ?: Updater.pending(applicationContext)
+            runOnUiThread { if (r != null && !isFinishing && !isDestroyed) offerUpdate(r) }
+        }.start()
+    }
+
+    private fun offerUpdate(r: Updater.Release) {
+        if (updateOffered) return
+        updateOffered = true
+        AlertDialog.Builder(this)
+            .setTitle("Nueva versión ${r.version}")
+            .setMessage("Hay una versión nueva de Multimediapp (tienes la ${Updater.currentVersion(this)}). ¿Actualizar ahora?")
+            .setPositiveButton("Actualizar") { _, _ -> startUpdate(r) }
+            .setNegativeButton("Más tarde", null)
+            .show()
+    }
+
+    private fun startUpdate(r: Updater.Release) {
+        if (!Updater.canInstall(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Permitir actualizaciones")
+                .setMessage("En la siguiente pantalla, permite a Multimediapp «Instalar aplicaciones desconocidas». " +
+                    "Al volver, la actualización se ofrecerá de nuevo.")
+                .setPositiveButton("Continuar") { _, _ ->
+                    updateOffered = false
+                    if (!Updater.openInstallSettings(this))
+                        Toast.makeText(this, "Este televisor no permite instalar desde la app. Actualiza con ADB.", Toast.LENGTH_LONG).show()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+            return
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Descargando Multimediapp ${r.version}")
+            .setMessage("0 %")
+            .setCancelable(false)
+            .show()
+        Thread {
+            try {
+                val apk = Updater.download(applicationContext, r) { p ->
+                    runOnUiThread { dlg.setMessage(if (p >= 0) "$p %" else "Descargando…") }
+                }
+                runOnUiThread { dlg.dismiss(); Updater.install(this, apk) }
+            } catch (e: Exception) {
+                android.util.Log.e("Multimediapp", "Actualización: fallo al descargar", e)
+                runOnUiThread {
+                    dlg.dismiss()
+                    Toast.makeText(this, "No se pudo descargar la actualización.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     /** Abre la primera pantalla que exista en el dispositivo. */
