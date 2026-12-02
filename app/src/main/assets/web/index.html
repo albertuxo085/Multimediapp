@@ -81,6 +81,17 @@
   .views button { padding:5px 14px; }
   .views button.on { background:var(--teal); border-color:var(--teal); color:#fff; }
 
+  /* Selección múltiple */
+  .selbar { display:flex; align-items:center; gap:10px; margin-right:auto; color:var(--dim); font-size:13px; }
+  .selbar label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  input.sel { width:18px; height:18px; accent-color:var(--teal); cursor:pointer; vertical-align:middle; }
+  td.c, th.c { width:30px; padding-right:0; }
+  .card { position:relative; }
+  .card input.sel { position:absolute; top:10px; left:10px; z-index:2; }
+  .card.on, tr.on td { background:rgba(30,155,224,.12); }
+  .card.on { border-color:var(--teal); }
+  button.danger.fill { border-color:var(--orange); color:#ffb38a; }
+
   /* Vista de miniaturas */
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:16px; }
   .card { background:var(--card2); border:1px solid var(--line); border-radius:14px; overflow:hidden;
@@ -170,6 +181,7 @@
 <script>
 const $ = id => document.getElementById(id);
 let cur = { path: "" };
+const sel = new Set();   // rutas de archivos marcados para borrar
 const icons = { folder:"📁", video:"🎬", image:"🖼", audio:"🎵", other:"📄" };
 
 function size(b) {
@@ -192,6 +204,10 @@ async function api(url, opts) {
 async function load(path) {
   try {
     const d = await api("/api/list?path=" + encodeURIComponent(path ?? cur.path));
+    // Al cambiar de carpeta se vacía la selección; en la misma, se quitan los que ya no existen
+    if (d.path !== cur.path) sel.clear();
+    const now = new Set((d.entries || []).map(e => e.path));
+    [...sel].forEach(p => { if (!now.has(p)) sel.delete(p); });
     cur = d; render(d);
   } catch (e) { $("path").textContent = "Error: " + e.message; }
 }
@@ -215,6 +231,8 @@ function render(d) {
   if (!d.entries.length) { $("list").innerHTML = viewBar() + '<div class="empty">Carpeta vacía</div>'; bindRows(); return; }
   const dl = e => `<a class="btn dl" href="/api/download?path=${encodeURIComponent(e.path)}" download="${esc(e.name)}">Descargar</a>`;
   const del = e => `<button class="danger" data-del="${esc(e.path)}" data-n="${esc(e.name)}">Borrar</button>`;
+  const box = e => e.type === "folder" ? "" :
+    `<input type="checkbox" class="sel" data-sel="${esc(e.path)}" title="Seleccionar" ${sel.has(e.path) ? "checked" : ""}>`;
   const ren = e => `<button class="ren" title="Cambiar el nombre" data-ren="${esc(e.path)}" data-n="${esc(e.name)}" data-dir="${e.type === "folder" ? 1 : 0}">✏️</button>`;
   if (view === "grid") {
     $("list").innerHTML = viewBar() + '<div class="grid">' + d.entries.map(e => {
@@ -222,17 +240,17 @@ function render(d) {
       const thumb = media
         ? `<img loading="lazy" src="/api/thumb?path=${encodeURIComponent(e.path)}&t=${e.modified}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'${icons[e.type]}'}))">`
         : `<span class="ph">${icons[e.type] || "📄"}</span>`;
-      return `<div class="card ${e.type === "folder" ? "dir" : ""}" data-p="${esc(e.path)}">
-        <div class="thumb">${thumb}${e.type === "video" ? '<span class="play">▶</span>' : ""}</div>
+      return `<div class="card ${e.type === "folder" ? "dir" : ""} ${sel.has(e.path) ? "on" : ""}" data-p="${esc(e.path)}">
+        ${box(e)}<div class="thumb">${thumb}${e.type === "video" ? '<span class="play">▶</span>' : ""}</div>
         <div class="cap"><div class="nm" title="${esc(e.name)}">${esc(e.name)}</div>
           <div class="meta">${e.type === "folder" ? "Carpeta" : size(e.size)} · ${date(e.modified)}</div></div>
         <div class="acts">${e.type === "folder" ? "" : dl(e)}${ren(e)}${del(e)}</div></div>`;
     }).join("") + "</div>";
     bindRows(); return;
   }
-  $("list").innerHTML = viewBar() + `<table><tr><th>Nombre</th><th class="r hide-s">Tamaño</th><th class="r hide-s">Fecha</th><th></th></tr>` +
-    d.entries.map(e => `<tr class="${e.type === "folder" ? "dir" : ""}" data-p="${esc(e.path)}">
-      <td class="n">${icons[e.type] || "📄"} ${esc(e.name)}</td>
+  $("list").innerHTML = viewBar() + `<table><tr><th class="c"></th><th>Nombre</th><th class="r hide-s">Tamaño</th><th class="r hide-s">Fecha</th><th></th></tr>` +
+    d.entries.map(e => `<tr class="${e.type === "folder" ? "dir" : ""} ${sel.has(e.path) ? "on" : ""}" data-p="${esc(e.path)}">
+      <td class="c">${box(e)}</td><td class="n">${icons[e.type] || "📄"} ${esc(e.name)}</td>
       <td class="r hide-s">${e.type === "folder" ? "" : size(e.size)}</td>
       <td class="r hide-s">${date(e.modified)}</td>
       <td class="r">${e.type === "folder" ? "" : dl(e)}${ren(e)}${del(e)}</td></tr>`).join("") + "</table>";
@@ -243,7 +261,12 @@ function render(d) {
 let view = "list";
 try { view = localStorage.getItem("mmappView") || "list"; } catch {}
 function viewBar() {
-  return `<div class="views"><span>Ver como</span>
+  const files = (cur.entries || []).filter(e => e.type !== "folder");
+  const all = files.length > 0 && files.every(e => sel.has(e.path));
+  const selBar = files.length ? `<div class="selbar">
+      <label><input type="checkbox" class="sel" id="selAll" ${all ? "checked" : ""}> Seleccionar todo</label>
+      ${sel.size ? `<button class="danger fill" id="delSel">🗑 Borrar seleccionados (${sel.size})</button>` : ""}</div>` : "";
+  return `<div class="views">${selBar}<span>Ver como</span>
     <button data-view="list" class="${view === "list" ? "on" : ""}">☰ Lista</button>
     <button data-view="grid" class="${view === "grid" ? "on" : ""}">▦ Miniaturas</button></div>`;
 }
@@ -254,6 +277,29 @@ function bindRows() {
     try { localStorage.setItem("mmappView", view); } catch {}
     render(cur);
   });
+  // Selección múltiple
+  document.querySelectorAll("[data-sel]").forEach(c => c.onchange = () => {
+    c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel);
+    render(cur);
+  });
+  if ($("selAll")) $("selAll").onchange = e => {
+    const files = cur.entries.filter(x => x.type !== "folder");
+    files.forEach(x => e.target.checked ? sel.add(x.path) : sel.delete(x.path));
+    render(cur);
+  };
+  if ($("delSel")) $("delSel").onclick = async () => {
+    const paths = [...sel];
+    if (!confirm(`¿Borrar ${paths.length} archivo${paths.length > 1 ? "s" : ""} de la tele? No se puede deshacer.`)) return;
+    const b = $("delSel"); b.disabled = true;
+    const fails = [];
+    for (let i = 0; i < paths.length; i++) {
+      b.textContent = `Borrando ${i + 1} de ${paths.length}…`;
+      try { await api("/api/delete?path=" + encodeURIComponent(paths[i]), { method:"POST" }); sel.delete(paths[i]); }
+      catch (e) { fails.push(paths[i].split("/").pop() + ": " + e.message); }
+    }
+    if (fails.length) alert("No se pudieron borrar:\n" + fails.join("\n"));
+    load();
+  };
   document.querySelectorAll("tr.dir td.n").forEach(td => td.onclick = () => load(td.parentElement.dataset.p));
   document.querySelectorAll(".card.dir .thumb, .card.dir .cap").forEach(el => el.onclick = () => load(el.parentElement.dataset.p));
   // Cambiar nombre: se edita solo el nombre; la extensión (.mp4…) se conserva

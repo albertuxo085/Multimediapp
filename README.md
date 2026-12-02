@@ -26,7 +26,7 @@ Reproduce en bucle el pendrive o el almacenamiento interno de la tele y gestiona
 - Al instalarla, levanta una web en la IP de la tele: **`http://IP_DE_LA_TELE:8080`** (aparece en el pie de
   pantalla y en el botón **Acceso web**).
 - Desde cualquier navegador de la red: **subir** vídeos (arrastrar y soltar, con progreso), **descargar**,
-  **renombrar**, **borrar** y crear carpetas.
+  **renombrar**, **borrar** (también varios a la vez, marcándolos) y crear carpetas.
 - Vista en **lista** o en **miniaturas** (fotograma de cada vídeo).
 - Lo que se sube entra solo en la reproducción, sin cortar el vídeo actual.
 - **Acceso configurable** la primera vez que se abre la web:
