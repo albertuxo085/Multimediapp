@@ -181,8 +181,7 @@ class MainActivity : AppCompatActivity() {
         showMessage("⏳", "Leyendo pendrive…", "Espera un momento.")
         val check = object : Runnable {
             override fun run() {
-                roots = UsbStorage.findUsbRoots(this@MainActivity)
-                if (roots.isNotEmpty() || ++waitingTries >= 15) {
+                if (UsbStorage.findUsbRoots(this@MainActivity).isNotEmpty() || ++waitingTries >= 15) {
                     waiting = false; currentDir = null; refresh()
                 } else handler.postDelayed(this, 1000)
             }
@@ -202,7 +201,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh(focusPos: Int = 0) {
         if (!UsbStorage.hasStorageAccess(this)) { showPermissionPanel(); return }
-        roots = UsbStorage.findUsbRoots(this)
+        roots = UsbStorage.findRoots(this)
 
         val dir = currentDir
         if (dir != null && (!dir.exists() || UsbStorage.rootOf(dir, roots) == null)) currentDir = null
@@ -217,7 +216,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val entries = if (currentDir == null) {
-            roots.map { Entry(it, EntryType.FOLDER, "USB · ${it.name}") }
+            roots.map { Entry(it, EntryType.FOLDER, UsbStorage.label(it)) }
         } else UsbStorage.list(currentDir!!)
 
         showList(entries, focusPos)
@@ -227,9 +226,9 @@ class MainActivity : AppCompatActivity() {
         msgPanel.visibility = View.GONE
         grid.visibility = View.VISIBLE
         val dir = currentDir
-        pathText.text = if (dir == null) "Unidades USB" else {
+        pathText.text = if (dir == null) "Unidades" else {
             val root = UsbStorage.rootOf(dir, roots)
-            "USB" + (root?.let { dir.absolutePath.removePrefix(it.absolutePath) } ?: "").ifEmpty { "/" }
+            UsbStorage.shortName(root) + (root?.let { dir.absolutePath.removePrefix(it.absolutePath) } ?: "").ifEmpty { "/" }
         }
         playAll.visibility = if (entries.any { it.isPlayable }) View.VISIBLE else View.GONE
 

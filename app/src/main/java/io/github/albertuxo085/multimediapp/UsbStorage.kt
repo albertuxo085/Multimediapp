@@ -56,6 +56,23 @@ object UsbStorage {
         return result.map { File(it) }
     }
 
+    /** Almacenamiento interno del dispositivo (donde están Download, Movies, DCIM…). */
+    val internalRoot: File get() = Environment.getExternalStorageDirectory()
+
+    fun isInternal(root: File): Boolean = root.absolutePath == internalRoot.absolutePath
+
+    /** Pendrives primero y después el almacenamiento interno. */
+    fun findRoots(context: Context): List<File> {
+        val internal = internalRoot
+        return findUsbRoots(context) + listOfNotNull(internal.takeIf { it.isDirectory && it.canRead() })
+    }
+
+    /** Nombre para mostrar de una unidad. */
+    fun label(root: File): String = if (isInternal(root)) "Almacenamiento interno" else "USB · ${root.name}"
+
+    /** Prefijo corto para la ruta mostrada. */
+    fun shortName(root: File?): String = if (root != null && isInternal(root)) "Interno" else "USB"
+
     fun rootOf(path: File, roots: List<File>): File? =
         roots.firstOrNull { path.absolutePath == it.absolutePath || path.absolutePath.startsWith(it.absolutePath + "/") }
 

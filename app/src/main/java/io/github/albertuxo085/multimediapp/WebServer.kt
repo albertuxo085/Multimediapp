@@ -29,7 +29,7 @@ object FileEvents {
 
 /**
  * Web de gestión del pendrive: ver, subir y borrar archivos desde un navegador de la red local.
- * Solo acepta conexiones de direcciones privadas (LAN) y solo dentro de las unidades USB.
+ * Solo acepta conexiones de direcciones privadas (LAN) y solo dentro de los pendrives y del almacenamiento interno.
  */
 class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
 
@@ -168,7 +168,7 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
     private fun list(path: String): Response {
         val roots = roots()
         val out = JSONObject()
-        out.put("roots", JSONArray(roots.map { JSONObject().put("name", it.name).put("path", it.path) }))
+        out.put("roots", JSONArray(roots.map { JSONObject().put("name", UsbStorage.label(it)).put("path", it.path) }))
         val dir = when {
             path.isNotEmpty() -> resolve(path) ?: return error(Response.Status.BAD_REQUEST, "Ruta no válida")
             roots.size == 1 -> roots[0]
@@ -180,7 +180,7 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
         val root = UsbStorage.rootOf(dir, roots)!!
         val st = StatFs(root.path)
         out.put("path", dir.path)
-            .put("display", "USB" + dir.path.removePrefix(root.path).ifEmpty { "/" })
+            .put("display", UsbStorage.shortName(root) + dir.path.removePrefix(root.path).ifEmpty { "/" })
             .put("parent", if (dir.path == root.path) (if (roots.size > 1) "" else null) else dir.parent)
             .put("free", st.availableBytes)
             .put("total", st.totalBytes)
@@ -201,7 +201,7 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
             ?: return error(Response.Status.BAD_REQUEST, "Carpeta no válida")
         val name = cleanName(s.parms["name"].orEmpty()) ?: return error(Response.Status.BAD_REQUEST, "Nombre no válido")
         val len = s.headers["content-length"]?.toLongOrNull() ?: return error(Response.Status.BAD_REQUEST, "Falta el tamaño")
-        if (StatFs(dir.path).availableBytes < len + 1_000_000) return error(Response.Status.BAD_REQUEST, "No hay espacio suficiente en el pendrive")
+        if (StatFs(dir.path).availableBytes < len + 1_000_000) return error(Response.Status.BAD_REQUEST, "No hay espacio suficiente en la unidad")
 
         // Se escribe en un archivo oculto y se renombra al terminar: la tele no ve vídeos a medias
         val part = File(dir, ".$name.part")
@@ -312,9 +312,9 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
 
     // ---------- Seguridad y utilidades ----------
 
-    private fun roots(): List<File> = UsbStorage.findUsbRoots(ctx).map { it.canonicalFile }
+    private fun roots(): List<File> = UsbStorage.findRoots(ctx).map { it.canonicalFile }
 
-    /** Solo rutas dentro de un pendrive montado. */
+    /** Solo rutas dentro de un pendrive montado o del almacenamiento interno. */
     private fun resolve(path: String): File? {
         if (path.isEmpty()) return null
         val f = File(path).canonicalFile

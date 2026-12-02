@@ -142,7 +142,7 @@
     <div id="drop">
       <span class="ico">⬆</span>
       <span class="big">Arrastra aquí los vídeos</span>
-      o haz clic para elegirlos · se copian al pendrive y entran solos en la reproducción
+      o haz clic para elegirlos · se copian a la tele y entran solos en la reproducción
       <input type="file" id="file" multiple hidden>
     </div>
     <div id="queue"></div>
@@ -203,10 +203,10 @@ function render(d) {
   $("up").hidden = d.parent == null;
   $("spaceBox").hidden = !has;
   if (!has) {
-    $("path").textContent = d.roots.length ? "Unidades USB" : "No hay ningún pendrive conectado a la tele";
+    $("path").textContent = d.roots.length ? "Unidades" : "No hay ninguna unidad disponible en la tele";
     $("list").innerHTML = d.roots.length
-      ? "<table>" + d.roots.map(r => `<tr class="dir" data-p="${esc(r.path)}"><td class="n">💾 USB · ${esc(r.name)}</td></tr>`).join("") + "</table>"
-      : '<div class="msg">Conecta un pendrive a la tele y recarga esta página.</div>';
+      ? "<table>" + d.roots.map(r => `<tr class="dir" data-p="${esc(r.path)}"><td class="n">💾 ${esc(r.name)}</td></tr>`).join("") + "</table>"
+      : '<div class="msg">Conecta un pendrive a la tele o revisa el permiso de archivos, y recarga esta página.</div>';
     bindRows(); return;
   }
   $("path").textContent = d.display;
@@ -268,7 +268,7 @@ function bindRows() {
     catch (e) { alert(e.message); }
   });
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-    if (!confirm(`¿Borrar «${b.dataset.n}» del pendrive?`)) return;
+    if (!confirm(`¿Borrar «${b.dataset.n}» de la tele?`)) return;
     try { await api("/api/delete?path=" + encodeURIComponent(b.dataset.del), { method:"POST" }); load(); }
     catch (e) { alert(e.message); }
   });
@@ -293,7 +293,7 @@ let busy = Promise.resolve();
 function queue(files) {
   const dir = cur.path;
   for (const f of files) {
-    if (cur.entries && cur.entries.some(x => x.name === f.name) && !confirm(`«${f.name}» ya existe en el pendrive. ¿Reemplazarlo?`)) continue;
+    if (cur.entries && cur.entries.some(x => x.name === f.name) && !confirm(`«${f.name}» ya existe en esta carpeta. ¿Reemplazarlo?`)) continue;
     const el = document.createElement("div");
     el.className = "item";
     el.innerHTML = `${esc(f.name)} <span class="space">(${size(f.size)}) · en espera</span><div class="prog"><div></div></div>`;

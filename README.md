@@ -4,7 +4,7 @@
 
 <h1 align="center">Multimediapp</h1>
 <p align="center"><b>Servicio multimedia para Android TV</b><br>
-Reproduce el pendrive de la tele en bucle y gestiona sus vídeos desde cualquier equipo de la red.</p>
+Reproduce en bucle el pendrive o el almacenamiento interno de la tele y gestiona sus vídeos desde cualquier equipo de la red.</p>
 
 <p align="center">
   <img src="docs/img/banner.png" alt="Banner de Multimediapp" width="480">
@@ -16,6 +16,7 @@ Reproduce el pendrive de la tele en bucle y gestiona sus vídeos desde cualquier
 
 **En la televisión**
 - Se **abre sola al conectar un pendrive** y muestra su contenido con miniaturas.
+- También muestra el **almacenamiento interno** (Download, Movies…), para usar la tele sin pendrive.
 - **Reproduce en bucle** todos los vídeos y audios de una carpeta (cartelería digital), en orden alfabético
   (`1 - …`, `2 - …` para elegir el orden). Pantalla siempre encendida.
 - Visor de imágenes con pase automático.
@@ -33,7 +34,7 @@ Reproduce el pendrive de la tele en bucle y gestiona sus vídeos desde cualquier
     sesiones de 12 h), o
   - **Sin contraseña** (cualquier equipo de la red local puede entrar).
   - Se restablece desde la propia tele: botón **Acceso web → Restablecer acceso**.
-- Solo acepta conexiones de la red local y solo da acceso a los pendrives.
+- Solo acepta conexiones de la red local y solo da acceso a los pendrives y al almacenamiento interno.
 - **Siempre en modo oscuro.**
 
 ## Requisitos
@@ -80,7 +81,7 @@ Las imágenes (logo, banner, icono y fondo de la cabecera) se generan con
 `branding/logo.png` y `app/src/main/res/drawable-nodpi/logo.png`.
 
 ## Privacidad y seguridad
-- Sin cuentas, sin nube, sin anuncios ni telemetría: los vídeos van directamente del navegador al pendrive.
+- Sin cuentas, sin nube, sin anuncios ni telemetría: los vídeos van directamente del navegador a la tele.
 - La web solo responde a direcciones de red local (10.x, 172.16-31.x, 192.168.x).
 - Si eliges **sin contraseña**, cualquiera de tu red podrá gestionar los vídeos.
 
