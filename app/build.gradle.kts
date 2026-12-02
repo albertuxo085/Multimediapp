@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.albertuxo085.multimediapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     // Firma de publicación: se usa keystore.properties si existe (nunca se sube al repositorio).

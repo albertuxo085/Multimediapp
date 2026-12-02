@@ -50,7 +50,7 @@ Reproduce el pendrive de la tele en bucle y gestiona sus vídeos desde cualquier
    adb connect IP_DE_LA_TELE
    adb install -r Multimediapp-1.0.0.apk
    ```
-4. Permisos (Android TV no suele tener las pantallas para darlos):
+4. Permisos: la app los pide sola al abrirla. Si el televisor no tiene esas pantallas, dalos por ADB:
    ```
    # Android 11 o superior
    adb shell appops set io.github.albertuxo085.multimediapp MANAGE_EXTERNAL_STORAGE allow

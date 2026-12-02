@@ -23,6 +23,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
@@ -54,6 +55,8 @@ class MainActivity : AppCompatActivity() {
     private val focusStack = ArrayDeque<Int>()     // posición de foco al volver atrás
     private var waitingTries = 0
     private var waiting = false
+    private var askedStorage = false               // permiso de archivos pedido en esta apertura
+    private var storageBlocked = false              // Android ya no muestra la ventana (Denegar + "no volver a preguntar")
 
     // Cambios en caliente de pendrives mientras la app está abierta
     private val storageReceiver = object : BroadcastReceiver() {
@@ -71,6 +74,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        askedStorage = savedInstanceState?.getBoolean("askedStorage") ?: false
         setContentView(R.layout.activity_main)
         grid = findViewById(R.id.grid)
         pathText = findViewById(R.id.pathText)
@@ -110,6 +114,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("askedStorage", askedStorage)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -140,13 +149,22 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updateFooter()
         // Al volver de Ajustes (permisos) o del reproductor
-        if (!UsbStorage.hasStorageAccess(this)) showPermissionPanel() else if (msgPanel.visibility == View.VISIBLE && !waiting) refresh()
+        if (!UsbStorage.hasStorageAccess(this)) showPermissionPanel()
+        else {
+            maybeAskOverlay()
+            if (msgPanel.visibility == View.VISIBLE && !waiting) refresh()
+        }
     }
 
     // ---------- Navegación ----------
 
     private fun handleIntent(intent: Intent?) {
-        if (!UsbStorage.hasStorageAccess(this)) { showPermissionPanel(); return }
+        if (!UsbStorage.hasStorageAccess(this)) {
+            showPermissionPanel()
+            // Primera vez: pedir el permiso directamente, sin esperar a que el usuario pulse el botón
+            if (!askedStorage) { askedStorage = true; requestStorage() }
+            return
+        }
         android.util.Log.i("Multimediapp", "Abierta por: ${intent?.action} extras=${intent?.extras?.keySet()}")
         val path = intent?.getStringExtra(EXTRA_PATH)
         when {
@@ -321,25 +339,31 @@ class MainActivity : AppCompatActivity() {
     private fun showPermissionPanel() {
         playAll.visibility = View.GONE
         showMessage(
-            "🔒", "Falta el permiso de acceso a archivos",
-            "Pulsa el botón y activa el acceso para «Multimediapp».\n" +
-                "Si el televisor no muestra esa opción, concédelo por ADB:\n" +
-                "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow",
-            "Conceder acceso"
+            "📂", "Multimediapp necesita acceder al pendrive",
+            "Pulsa «Permitir acceso» y acepta el permiso para ver y reproducir tus vídeos.\n\n" +
+                "Si el televisor no muestra la opción, un técnico puede darlo una vez con ADB:\n" +
+                adbCommand(),
+            "Permitir acceso"
         ) { requestStorage() }
     }
 
+    private fun adbCommand(): String =
+        if (Build.VERSION.SDK_INT >= 30) "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow"
+        else "adb shell pm grant $packageName android.permission.READ_EXTERNAL_STORAGE"
+
+    /** Pide el acceso a archivos: ventana de Android (10 o inferior) o pantalla de Ajustes (11 o superior). */
     private fun requestStorage() {
         if (Build.VERSION.SDK_INT >= 30) {
             val intents = listOf(
                 Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
                 Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
             )
-            for (i in intents) {
-                try { startActivity(i); return } catch (_: Exception) { }
-            }
-            msgText.text = "Este dispositivo no tiene la pantalla de permiso. Usa ADB:\n" +
-                "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow"
+            if (!openFirst(intents)) msgText.text = "Este televisor no tiene la pantalla de este permiso.\n" +
+                "Un técnico puede darlo una vez con ADB:\n" + adbCommand()
+        } else if (storageBlocked) {
+            // Android ya no muestra la ventana: llevar a la ficha de la app (Permisos > Almacenamiento)
+            if (!openFirst(listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))))
+                msgText.text = "Activa el permiso en Ajustes > Aplicaciones > Multimediapp > Permisos, o con ADB:\n" + adbCommand()
         } else {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
         }
@@ -347,14 +371,52 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        refresh()
+        if (UsbStorage.hasStorageAccess(this)) {
+            refresh()
+            maybeAskOverlay()
+        } else {
+            // Denegado con "no volver a preguntar": el botón abrirá los Ajustes de la app
+            storageBlocked = !shouldShowRequestPermissionRationale(Manifest.permission.READ_EXTERNAL_STORAGE)
+            showPermissionPanel()
+        }
+    }
+
+    /**
+     * Pide una sola vez "Mostrar sobre otras apps", que Android exige para que la app se abra sola
+     * al conectar un pendrive. Si el televisor no tiene esa pantalla, queda el aviso del pie.
+     */
+    private fun maybeAskOverlay() {
+        if (UsbStorage.canAutoOpen(this)) return
+        val prefs = getSharedPreferences("permisos", MODE_PRIVATE)
+        if (prefs.getBoolean("overlayAsked", false)) return
+        prefs.edit().putBoolean("overlayAsked", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("Abrir sola al conectar un pendrive")
+            .setMessage("Para que Multimediapp se abra sola al conectar un pendrive, Android necesita el permiso " +
+                "«Mostrar sobre otras apps». En la siguiente pantalla, actívalo para Multimediapp.")
+            .setPositiveButton("Continuar") { _, _ ->
+                openFirst(listOf(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                ))
+            }
+            .setNegativeButton("Ahora no", null)
+            .show()
+    }
+
+    /** Abre la primera pantalla que exista en el dispositivo. */
+    private fun openFirst(intents: List<Intent>): Boolean {
+        for (i in intents) {
+            try { startActivity(i); return true } catch (_: Exception) { }
+        }
+        return false
     }
 
     private fun updateFooter() {
         val web = WebServer.url()?.let { "   ·   Subir vídeos desde el PC: $it" } ?: ""
         val base = "OK: abrir   ·   ATRÁS: subir de carpeta$web"
         footer.text = if (UsbStorage.canAutoOpen(this)) base
-        else "⚠ Apertura automática desactivada: falta «Mostrar sobre otras apps» (ver instrucciones).   ·   $base"
+        else "⚠ Apertura automática desactivada: falta «Mostrar sobre otras apps» (ver README).   ·   $base"
         footer.setTextColor(getColor(if (UsbStorage.canAutoOpen(this)) R.color.text_dim else R.color.warn))
     }
 
