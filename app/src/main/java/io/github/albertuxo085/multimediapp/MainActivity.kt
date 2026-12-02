@@ -22,7 +22,9 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
@@ -54,6 +56,10 @@ class MainActivity : AppCompatActivity() {
     private val focusStack = ArrayDeque<Int>()     // posición de foco al volver atrás
     private var waitingTries = 0
     private var waiting = false
+    private var askedStorage = false               // permiso de archivos pedido en esta apertura
+    private var updateChecked = false               // actualizaciones consultadas en esta apertura
+    private var updateOffered = false               // diálogo de actualización ya mostrado
+    private var storageBlocked = false              // Android ya no muestra la ventana (Denegar + "no volver a preguntar")
 
     // Cambios en caliente de pendrives mientras la app está abierta
     private val storageReceiver = object : BroadcastReceiver() {
@@ -71,6 +77,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        askedStorage = savedInstanceState?.getBoolean("askedStorage") ?: false
         setContentView(R.layout.activity_main)
         grid = findViewById(R.id.grid)
         pathText = findViewById(R.id.pathText)
@@ -110,9 +117,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("askedStorage", askedStorage)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Desde la notificación de actualización: volver a ofrecerla
+        if (intent.getBooleanExtra(Updater.EXTRA_UPDATE, false)) updateOffered = false
         handleIntent(intent)
     }
 
@@ -140,13 +154,23 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updateFooter()
         // Al volver de Ajustes (permisos) o del reproductor
-        if (!UsbStorage.hasStorageAccess(this)) showPermissionPanel() else if (msgPanel.visibility == View.VISIBLE && !waiting) refresh()
+        if (!UsbStorage.hasStorageAccess(this)) showPermissionPanel()
+        else {
+            maybeAskOverlay()
+            if (msgPanel.visibility == View.VISIBLE && !waiting) refresh()
+            checkUpdate()
+        }
     }
 
     // ---------- Navegación ----------
 
     private fun handleIntent(intent: Intent?) {
-        if (!UsbStorage.hasStorageAccess(this)) { showPermissionPanel(); return }
+        if (!UsbStorage.hasStorageAccess(this)) {
+            showPermissionPanel()
+            // Primera vez: pedir el permiso directamente, sin esperar a que el usuario pulse el botón
+            if (!askedStorage) { askedStorage = true; requestStorage() }
+            return
+        }
         android.util.Log.i("Multimediapp", "Abierta por: ${intent?.action} extras=${intent?.extras?.keySet()}")
         val path = intent?.getStringExtra(EXTRA_PATH)
         when {
@@ -163,8 +187,7 @@ class MainActivity : AppCompatActivity() {
         showMessage("⏳", "Leyendo pendrive…", "Espera un momento.")
         val check = object : Runnable {
             override fun run() {
-                roots = UsbStorage.findUsbRoots(this@MainActivity)
-                if (roots.isNotEmpty() || ++waitingTries >= 15) {
+                if (UsbStorage.findUsbRoots(this@MainActivity).isNotEmpty() || ++waitingTries >= 15) {
                     waiting = false; currentDir = null; refresh()
                 } else handler.postDelayed(this, 1000)
             }
@@ -184,7 +207,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh(focusPos: Int = 0) {
         if (!UsbStorage.hasStorageAccess(this)) { showPermissionPanel(); return }
-        roots = UsbStorage.findUsbRoots(this)
+        roots = UsbStorage.findRoots(this)
 
         val dir = currentDir
         if (dir != null && (!dir.exists() || UsbStorage.rootOf(dir, roots) == null)) currentDir = null
@@ -199,7 +222,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val entries = if (currentDir == null) {
-            roots.map { Entry(it, EntryType.FOLDER, "USB · ${it.name}") }
+            roots.map { Entry(it, EntryType.FOLDER, UsbStorage.label(it)) }
         } else UsbStorage.list(currentDir!!)
 
         showList(entries, focusPos)
@@ -209,9 +232,9 @@ class MainActivity : AppCompatActivity() {
         msgPanel.visibility = View.GONE
         grid.visibility = View.VISIBLE
         val dir = currentDir
-        pathText.text = if (dir == null) "Unidades USB" else {
+        pathText.text = if (dir == null) "Unidades" else {
             val root = UsbStorage.rootOf(dir, roots)
-            "USB" + (root?.let { dir.absolutePath.removePrefix(it.absolutePath) } ?: "").ifEmpty { "/" }
+            UsbStorage.shortName(root) + (root?.let { dir.absolutePath.removePrefix(it.absolutePath) } ?: "").ifEmpty { "/" }
         }
         playAll.visibility = if (entries.any { it.isPlayable }) View.VISIBLE else View.GONE
 
@@ -321,25 +344,31 @@ class MainActivity : AppCompatActivity() {
     private fun showPermissionPanel() {
         playAll.visibility = View.GONE
         showMessage(
-            "🔒", "Falta el permiso de acceso a archivos",
-            "Pulsa el botón y activa el acceso para «Multimediapp».\n" +
-                "Si el televisor no muestra esa opción, concédelo por ADB:\n" +
-                "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow",
-            "Conceder acceso"
+            "📂", "Multimediapp necesita acceder al pendrive",
+            "Pulsa «Permitir acceso» y acepta el permiso para ver y reproducir tus vídeos.\n\n" +
+                "Si el televisor no muestra la opción, un técnico puede darlo una vez con ADB:\n" +
+                adbCommand(),
+            "Permitir acceso"
         ) { requestStorage() }
     }
 
+    private fun adbCommand(): String =
+        if (Build.VERSION.SDK_INT >= 30) "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow"
+        else "adb shell pm grant $packageName android.permission.READ_EXTERNAL_STORAGE"
+
+    /** Pide el acceso a archivos: ventana de Android (10 o inferior) o pantalla de Ajustes (11 o superior). */
     private fun requestStorage() {
         if (Build.VERSION.SDK_INT >= 30) {
             val intents = listOf(
                 Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
                 Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
             )
-            for (i in intents) {
-                try { startActivity(i); return } catch (_: Exception) { }
-            }
-            msgText.text = "Este dispositivo no tiene la pantalla de permiso. Usa ADB:\n" +
-                "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow"
+            if (!openFirst(intents)) msgText.text = "Este televisor no tiene la pantalla de este permiso.\n" +
+                "Un técnico puede darlo una vez con ADB:\n" + adbCommand()
+        } else if (storageBlocked) {
+            // Android ya no muestra la ventana: llevar a la ficha de la app (Permisos > Almacenamiento)
+            if (!openFirst(listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))))
+                msgText.text = "Activa el permiso en Ajustes > Aplicaciones > Multimediapp > Permisos, o con ADB:\n" + adbCommand()
         } else {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
         }
@@ -347,14 +376,119 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        refresh()
+        if (requestCode == 2) { maybeAskOverlay(); return }   // notificaciones: seguir con el siguiente permiso
+        if (UsbStorage.hasStorageAccess(this)) {
+            refresh()
+            maybeAskOverlay()
+        } else {
+            // Denegado con "no volver a preguntar": el botón abrirá los Ajustes de la app
+            storageBlocked = !shouldShowRequestPermissionRationale(Manifest.permission.READ_EXTERNAL_STORAGE)
+            showPermissionPanel()
+        }
+    }
+
+    /**
+     * Pide una sola vez "Mostrar sobre otras apps", que Android exige para que la app se abra sola
+     * al conectar un pendrive. Si el televisor no tiene esa pantalla, queda el aviso del pie.
+     */
+    private fun maybeAskOverlay() {
+        val prefs = getSharedPreferences("permisos", MODE_PRIVATE)
+        // Android 13+: permiso de notificaciones (aviso de actualizaciones), una sola vez
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notifAsked", false) &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("notifAsked", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+            return
+        }
+        if (UsbStorage.canAutoOpen(this)) return
+        if (prefs.getBoolean("overlayAsked", false)) return
+        prefs.edit().putBoolean("overlayAsked", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("Abrir sola al conectar un pendrive")
+            .setMessage("Para que Multimediapp se abra sola al conectar un pendrive, Android necesita el permiso " +
+                "«Mostrar sobre otras apps». En la siguiente pantalla, actívalo para Multimediapp.")
+            .setPositiveButton("Continuar") { _, _ ->
+                openFirst(listOf(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                ))
+            }
+            .setNegativeButton("Ahora no", null)
+            .show()
+    }
+
+    // ---------- Actualizaciones ----------
+
+    /** Consulta GitHub una vez por apertura y ofrece la versión nueva si la hay. */
+    private fun checkUpdate() {
+        if (updateChecked) { Updater.pending(this)?.let { offerUpdate(it) }; return }
+        updateChecked = true
+        Thread {
+            val r = Updater.check(applicationContext) ?: Updater.pending(applicationContext)
+            runOnUiThread { if (r != null && !isFinishing && !isDestroyed) offerUpdate(r) }
+        }.start()
+    }
+
+    private fun offerUpdate(r: Updater.Release) {
+        if (updateOffered) return
+        updateOffered = true
+        AlertDialog.Builder(this)
+            .setTitle("Nueva versión ${r.version}")
+            .setMessage("Hay una versión nueva de Multimediapp (tienes la ${Updater.currentVersion(this)}). ¿Actualizar ahora?")
+            .setPositiveButton("Actualizar") { _, _ -> startUpdate(r) }
+            .setNegativeButton("Más tarde", null)
+            .show()
+    }
+
+    private fun startUpdate(r: Updater.Release) {
+        if (!Updater.canInstall(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Permitir actualizaciones")
+                .setMessage("En la siguiente pantalla, permite a Multimediapp «Instalar aplicaciones desconocidas». " +
+                    "Al volver, la actualización se ofrecerá de nuevo.")
+                .setPositiveButton("Continuar") { _, _ ->
+                    updateOffered = false
+                    if (!Updater.openInstallSettings(this))
+                        Toast.makeText(this, "Este televisor no permite instalar desde la app. Actualiza con ADB.", Toast.LENGTH_LONG).show()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+            return
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Descargando Multimediapp ${r.version}")
+            .setMessage("0 %")
+            .setCancelable(false)
+            .show()
+        Thread {
+            try {
+                val apk = Updater.download(applicationContext, r) { p ->
+                    runOnUiThread { dlg.setMessage(if (p >= 0) "$p %" else "Descargando…") }
+                }
+                runOnUiThread { dlg.dismiss(); Updater.install(this, apk) }
+            } catch (e: Exception) {
+                android.util.Log.e("Multimediapp", "Actualización: fallo al descargar", e)
+                runOnUiThread {
+                    dlg.dismiss()
+                    Toast.makeText(this, "No se pudo descargar la actualización.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    /** Abre la primera pantalla que exista en el dispositivo. */
+    private fun openFirst(intents: List<Intent>): Boolean {
+        for (i in intents) {
+            try { startActivity(i); return true } catch (_: Exception) { }
+        }
+        return false
     }
 
     private fun updateFooter() {
         val web = WebServer.url()?.let { "   ·   Subir vídeos desde el PC: $it" } ?: ""
         val base = "OK: abrir   ·   ATRÁS: subir de carpeta$web"
         footer.text = if (UsbStorage.canAutoOpen(this)) base
-        else "⚠ Apertura automática desactivada: falta «Mostrar sobre otras apps» (ver instrucciones).   ·   $base"
+        else "⚠ Apertura automática desactivada: falta «Mostrar sobre otras apps» (ver README).   ·   $base"
         footer.setTextColor(getColor(if (UsbStorage.canAutoOpen(this)) R.color.text_dim else R.color.warn))
     }
 

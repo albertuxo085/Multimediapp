@@ -36,6 +36,7 @@ class WebService : Service() {
     }
 
     private var server: WebServer? = null
+    private var updates: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,12 +53,26 @@ class WebService : Service() {
                 Log.e("Multimediapp", "No se pudo abrir el puerto ${WebServer.PORT}", e)
             }
         }
+        if (updates == null) {
+            // Busca versiones nuevas al minuto de arrancar y después una vez al día
+            updates = Thread {
+                try {
+                    Thread.sleep(60_000)
+                    while (true) {
+                        Updater.check(applicationContext)?.let { Updater.notify(applicationContext, it) }
+                        Thread.sleep(24 * 60 * 60 * 1000L)
+                    }
+                } catch (_: InterruptedException) { }
+            }.apply { isDaemon = true; start() }
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         server?.stop()
         server = null
+        updates?.interrupt()
+        updates = null
         super.onDestroy()
     }
 
