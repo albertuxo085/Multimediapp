@@ -29,10 +29,8 @@ Reproduce en bucle el pendrive o el almacenamiento interno de la tele y gestiona
   **renombrar**, **borrar** (también varios a la vez, marcándolos) y crear carpetas.
 - Vista en **lista** o en **miniaturas** (fotograma de cada vídeo).
 - Lo que se sube entra solo en la reproducción, sin cortar el vídeo actual.
-- **Acceso configurable** la primera vez que se abre la web:
-  - **Con usuario y contraseña** (la contraseña se guarda solo como hash PBKDF2; bloqueo tras 5 intentos fallidos;
-    sesiones de 12 h), o
-  - **Sin contraseña** (cualquier equipo de la red local puede entrar).
+- **Acceso con usuario y contraseña**, que se crea la primera vez que se abre la web (la contraseña se guarda solo
+  como hash PBKDF2; bloqueo tras 5 intentos fallidos; sesiones de 12 h).
   - Se restablece desde la propia tele: botón **Acceso web → Restablecer acceso**.
 - Solo acepta conexiones de la red local y solo da acceso a los pendrives y al almacenamiento interno.
 - **Siempre en modo oscuro.**
@@ -98,7 +96,7 @@ Las imágenes (logo, banner, icono y fondo de la cabecera) se generan con
 ## Privacidad y seguridad
 - Sin cuentas, sin nube, sin anuncios ni telemetría (solo consulta las releases de GitHub para avisar de versiones nuevas): los vídeos van directamente del navegador a la tele.
 - La web solo responde a direcciones de red local (10.x, 172.16-31.x, 192.168.x).
-- Si eliges **sin contraseña**, cualquiera de tu red podrá gestionar los vídeos.
+- La web siempre pide usuario y contraseña: no hay acceso libre.
 
 ## Licencia
 [MIT](LICENSE) © 2026 Alberto Marín.
