@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private var askedStorage = false               // permiso de archivos pedido en esta apertura
     private var updateChecked = false               // actualizaciones consultadas en esta apertura
     private var updateOffered = false               // diálogo de actualización ya mostrado
+    private var adminAsked = false                  // permiso de administrador pedido en esta apertura
     private var storageBlocked = false              // Android ya no muestra la ventana (Denegar + "no volver a preguntar")
 
     // Cambios en caliente de pendrives mientras la app está abierta
@@ -159,6 +160,7 @@ class MainActivity : AppCompatActivity() {
             maybeAskOverlay()
             if (msgPanel.visibility == View.VISIBLE && !waiting) refresh()
             checkUpdate()
+            maybeAskAdmin()
         }
     }
 
@@ -415,6 +417,20 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Ahora no", null)
             .show()
+    }
+
+    // ---------- Horario de encendido y apagado ----------
+
+    /** Con el horario activado, pide el permiso de administrador (necesario para poner la tele en reposo). */
+    private fun maybeAskAdmin() {
+        if (adminAsked || !PowerSchedule.load(this).enabled || PowerSchedule.isAdmin(this)) return
+        adminAsked = true
+        val i = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, PowerSchedule.adminComponent(this))
+            .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "Multimediapp lo necesita para poner la tele en reposo a la hora de apagado programada.")
+        if (!openFirst(listOf(i)))
+            Toast.makeText(this, "Para el horario, activa el permiso por ADB:\n" + PowerSchedule.adminAdbCommand(this), Toast.LENGTH_LONG).show()
     }
 
     // ---------- Actualizaciones ----------

@@ -66,6 +66,14 @@ Reproduce en bucle el pendrive o el almacenamiento interno de la tele y gestiona
 
 > **Consejo:** reserva la IP de la tele en el DHCP del router para que la dirección de la web no cambie.
 
+## Horario de encendido y apagado
+
+Desde la web (panel **Horario de la tele**) se eligen la hora de encendido, la de apagado y los días. A la hora de apagado la tele pasa a reposo y a la de encendido se despierta sola y abre Multimediapp, sin otro equipo.
+- Necesita el permiso de **administrador del dispositivo** (solo para "bloquear pantalla"). La app lo pide al activar el horario; si la tele no muestra esa pantalla:
+  `adb shell dpm set-active-admin io.github.albertuxo085.multimediapp/io.github.albertuxo085.multimediapp.AdminReceiver`
+- Solo funciona si en reposo la tele mantiene Android en suspensión. Usa el botón **Probar** (apaga y enciende a los 2 minutos) para comprobarlo en tu modelo.
+- Si se desenchufa la tele, no se encenderá a la hora programada.
+
 ## Actualizaciones
 
 La app comprueba una vez al día (y cada vez que se abre) si hay una versión nueva en **Releases**. Si la hay, muestra una notificación y, al abrirla, ofrece **Actualizar**: descarga el APK y abre el instalador de Android.

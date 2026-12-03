@@ -92,6 +92,18 @@
   .card.on { border-color:var(--teal); }
   button.danger.fill { border-color:var(--orange); color:#ffb38a; }
 
+  /* Horario de la tele */
+  .sched h2 { margin:0 0 12px; font-size:17px; }
+  .sched .row { display:flex; flex-wrap:wrap; gap:18px; align-items:center; margin-bottom:12px; }
+  .sched label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .sched input[type=time] { background:var(--card2); color:var(--text); border:1.5px solid var(--line); border-radius:10px;
+                             padding:6px 10px; font:inherit; color-scheme:dark; }
+  .sched .days label { background:var(--card2); border:1.5px solid var(--line); border-radius:999px; padding:4px 12px; }
+  .sched .days input { accent-color:var(--teal); }
+  .sched .st { color:var(--dim); font-size:13px; }
+  .sched .warn { color:#ffb38a; }
+  .sched code { color:var(--teal-l); background:var(--card2); padding:1px 6px; border-radius:5px; word-break:break-all; }
+
   /* Vista de miniaturas */
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:16px; }
   .card { background:var(--card2); border:1px solid var(--line); border-radius:14px; overflow:hidden;
@@ -168,6 +180,21 @@
       Formato recomendado: MP4 (H.264), 1080p.
     </div>
     <button id="mk">＋ Nueva carpeta</button>
+  </div>
+
+  <div class="panel sched" id="sched" hidden>
+    <h2>⏰ Horario de la tele</h2>
+    <div class="row">
+      <label><input type="checkbox" class="sel" id="sEn"> Encender y apagar sola</label>
+      <label>Encender a las <input type="time" id="sOn"></label>
+      <label>Apagar a las <input type="time" id="sOff"></label>
+    </div>
+    <div class="row days" id="sDays"></div>
+    <div class="row">
+      <button id="sSave">Guardar</button>
+      <button id="sTest" title="La tele se apaga ahora y se vuelve a encender sola a los 2 minutos">Probar: apagar 2 min y encender</button>
+    </div>
+    <div class="st" id="sSt"></div>
   </div>
 </main>
 <footer>
@@ -377,6 +404,33 @@ api("/api/me").then(d => {
   else $("me").innerHTML = `Usuario: <b>${esc(d.user)}</b>`;
 }).catch(() => {});
 $("out").onclick = async () => { await fetch("/api/logout", { method:"POST" }).catch(() => {}); location.href = "/login"; };
+
+// ---------- Horario de la tele ----------
+const DAYS = [[2,"L"],[3,"M"],[4,"X"],[5,"J"],[6,"V"],[7,"S"],[1,"D"]];   // números de Calendar de Android
+$("sDays").innerHTML = DAYS.map(([n, t]) => `<label><input type="checkbox" data-day="${n}"> ${t}</label>`).join("");
+function when(ms) { return ms ? new Date(ms).toLocaleString("es-ES", { weekday:"long", hour:"2-digit", minute:"2-digit" }) : ""; }
+function showSched(d) {
+  $("sched").hidden = false;
+  $("sEn").checked = d.enabled; $("sOn").value = d.on; $("sOff").value = d.off;
+  document.querySelectorAll("[data-day]").forEach(c => c.checked = d.days.includes(+c.dataset.day));
+  let st = d.enabled ? `Próximo encendido: <b>${when(d.nextOn)}</b> · próximo apagado: <b>${when(d.nextOff)}</b>` : "Horario desactivado.";
+  if (!d.admin) st += `<br><span class="warn">⚠ Para que pueda apagarse, acepta en la tele el permiso de administrador (sale al abrir la app) ` +
+                     `o ejecuta una vez por ADB:</span> <code>${esc(d.adminCmd)}</code>`;
+  $("sSt").innerHTML = st;
+  $("sTest").disabled = !d.admin;
+}
+api("/api/schedule").then(showSched).catch(() => {});
+$("sSave").onclick = async () => {
+  const days = [...document.querySelectorAll("[data-day]:checked")].map(c => c.dataset.day).join(",");
+  const body = new URLSearchParams({ enabled: $("sEn").checked ? "1" : "0", on: $("sOn").value, off: $("sOff").value, days });
+  try { showSched(await api("/api/schedule", { method:"POST", body })); alert("Horario guardado."); }
+  catch (e) { alert(e.message); }
+};
+$("sTest").onclick = async () => {
+  if (!confirm("La tele se apagará ahora y debería encenderse sola en 2 minutos. ¿Probar?")) return;
+  try { await api("/api/schedule/test", { method:"POST" }); alert("Prueba lanzada. Si a los 2-3 minutos la tele no se enciende sola, tu modelo apaga Android del todo en reposo."); }
+  catch (e) { alert(e.message); }
+};
 
 load("");
 </script>
