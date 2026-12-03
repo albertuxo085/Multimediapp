@@ -96,5 +96,7 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             WebService.start(context)
         }
+        // Al arrancar, al actualizar la app o si cambia la hora: volver a programar el horario
+        PowerSchedule.schedule(context)
     }
 }

@@ -87,6 +87,9 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
                 s.method == Method.POST && s.uri == "/api/delete" -> delete(s.parms["path"].orEmpty())
                 s.method == Method.POST && s.uri == "/api/rename" -> rename(s.parms["path"].orEmpty(), s.parms["name"].orEmpty())
                 s.method == Method.POST && s.uri == "/api/mkdir" -> mkdir(s.parms["dir"].orEmpty(), s.parms["name"].orEmpty())
+                s.method == Method.GET && s.uri == "/api/schedule" -> json(PowerSchedule.toJson(ctx))
+                s.method == Method.POST && s.uri == "/api/schedule" -> saveSchedule(s)
+                s.method == Method.POST && s.uri == "/api/schedule/test" -> testSchedule()
                 else -> text(Response.Status.NOT_FOUND, "No encontrado")
             }
         } catch (e: Exception) {
@@ -307,6 +310,28 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
         val f = File(dir, n)
         if (!f.mkdir()) return error(Response.Status.BAD_REQUEST, "No se pudo crear la carpeta")
         FileEvents.changed(dir)
+        return json(JSONObject().put("ok", true))
+    }
+
+    // ---------- Horario de encendido y apagado ----------
+
+    private fun saveSchedule(s: IHTTPSession): Response {
+        s.parseBody(HashMap())
+        val on = s.parms["on"].orEmpty(); val off = s.parms["off"].orEmpty()
+        if (PowerSchedule.parseTime(on) == null || PowerSchedule.parseTime(off) == null)
+            return error(Response.Status.BAD_REQUEST, "Hora no válida (usa HH:MM)")
+        if (on == off) return error(Response.Status.BAD_REQUEST, "La hora de encendido y la de apagado no pueden ser la misma")
+        val days = s.parms["days"].orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+        val enabled = s.parms["enabled"] == "1"
+        if (enabled && days.isEmpty()) return error(Response.Status.BAD_REQUEST, "Elige al menos un día")
+        PowerSchedule.save(ctx, PowerSchedule.Config(enabled, on, off, days))
+        Log.i(TAG, "Web: ${who()} cambió el horario (activo=$enabled, $on-$off, días $days)")
+        return json(PowerSchedule.toJson(ctx))
+    }
+
+    private fun testSchedule(): Response {
+        if (!PowerSchedule.test(ctx, 2)) return error(Response.Status.BAD_REQUEST, "Falta activar el permiso de administrador en la tele")
+        Log.i(TAG, "Web: ${who()} lanzó la prueba del horario")
         return json(JSONObject().put("ok", true))
     }
 
