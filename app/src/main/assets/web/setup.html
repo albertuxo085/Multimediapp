@@ -74,12 +74,11 @@
 <main>
   <div class="wrap">
     <h2>Configuración inicial</h2>
-    <p>Elige cómo se entra en esta web para gestionar los vídeos de la televisión. Se puede cambiar más adelante
-       restableciendo el acceso desde la propia tele (botón <b>Acceso web</b>).</p>
+    <p>Crea el usuario y la contraseña para entrar en esta web y gestionar los vídeos de la televisión. Se puede cambiar
+       más adelante restableciendo el acceso desde la propia tele (botón <b>Acceso web</b>).</p>
     <div class="opts">
       <form id="fp" class="opt" autocomplete="off">
-        <h3>🔒 Con usuario y contraseña</h3>
-        <p>Recomendado si la red la usa más gente.</p>
+        <h3>🔒 Usuario y contraseña</h3>
         <label for="u">Usuario</label>
         <input id="u" autocomplete="username" maxlength="32" required>
         <label for="p">Contraseña (mínimo 6 caracteres)</label>
@@ -88,11 +87,6 @@
         <input id="p2" type="password" autocomplete="new-password" minlength="6" required>
         <button class="go">Crear acceso</button>
       </form>
-      <div class="opt">
-        <h3>🔓 Sin contraseña</h3>
-        <p>Cualquier equipo de la red local podrá ver, subir, descargar y borrar vídeos sin identificarse.</p>
-        <button class="go alt" id="open">Entrar sin contraseña</button>
-      </div>
     </div>
     <div class="err" id="err"></div>
   </div>
@@ -119,9 +113,6 @@
     e.preventDefault();
     if ($("p").value !== $("p2").value) { $("err").textContent = "Las contraseñas no coinciden"; return; }
     send({ mode:"password", user:$("u").value, pass:$("p").value });
-  };
-  $("open").onclick = () => {
-    if (confirm("Cualquier equipo de la red podrá gestionar los vídeos sin contraseña. ¿Continuar?")) send({ mode:"open" });
   };
 </script>
 </body>

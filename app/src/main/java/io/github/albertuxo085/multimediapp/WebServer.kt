@@ -133,16 +133,11 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
     private fun redirect(to: String): Response =
         newFixedLengthResponse(Response.Status.REDIRECT_SEE_OTHER, "text/plain", "").apply { addHeader("Location", to) }
 
-    /** Configuración inicial: "open" (sin usuario) o "password" (usuario y contraseña). Solo mientras está sin configurar. */
+    /** Configuración inicial: crear usuario y contraseña. Solo mientras está sin configurar. */
     private fun setup(s: IHTTPSession): Response {
         s.parseBody(HashMap())
         if (WebAuth.mode() != WebAuth.Mode.UNSET) return error(Response.Status.FORBIDDEN, "El acceso ya está configurado. Para cambiarlo, restablécelo desde la tele.")
         return when (s.parms["mode"]) {
-            "open" -> {
-                WebAuth.setupOpen()
-                Log.i(TAG, "Web: configurada sin contraseña desde ${s.remoteIpAddress}")
-                json(JSONObject().put("ok", true))
-            }
             "password" -> {
                 WebAuth.setupPassword(s.parms["user"].orEmpty(), s.parms["pass"].orEmpty())?.let { return error(Response.Status.BAD_REQUEST, it) }
                 Log.i(TAG, "Web: configurada con usuario desde ${s.remoteIpAddress}")

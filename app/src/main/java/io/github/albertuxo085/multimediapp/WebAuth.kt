@@ -15,7 +15,7 @@ import javax.crypto.spec.PBEKeySpec
 /**
  * Acceso a la web de gestión, configurable desde la propia web la primera vez:
  *  - UNSET: recién instalada; la web muestra la pantalla de configuración inicial.
- *  - OPEN: sin usuario; cualquiera de la red local puede entrar.
+ *  - OPEN: (versiones anteriores) sin usuario. Ya no se permite: al arrancar pasa a UNSET y obliga a crear usuario.
  *  - PASSWORD: un usuario y contraseña. Se guarda solo el hash PBKDF2-HMAC-SHA256 (20 000 iteraciones) con sal.
  * Restablecer (volver a UNSET) solo se puede hacer desde la tele, con el botón "Acceso web".
  */
@@ -40,19 +40,14 @@ object WebAuth {
 
     fun init(ctx: Context) {
         if (!::prefs.isInitialized) prefs = ctx.applicationContext.getSharedPreferences("web_access", Context.MODE_PRIVATE)
+        // El acceso sin contraseña ya no existe: quien lo tuviera debe crear un usuario
+        if (mode() == Mode.OPEN) prefs.edit().clear().apply()
     }
 
     fun mode(): Mode = try { Mode.valueOf(prefs.getString("mode", Mode.UNSET.name)!!) } catch (_: Exception) { Mode.UNSET }
 
     /** Nombre del usuario configurado (modo PASSWORD), tal como se escribió. */
     fun configuredUser(): String? = prefs.getString("user", null)
-
-    @Synchronized
-    fun setupOpen(): Boolean {
-        if (mode() != Mode.UNSET) return false
-        prefs.edit().putString("mode", Mode.OPEN.name).remove("user").remove("salt").remove("hash").apply()
-        return true
-    }
 
     /** Devuelve null si va bien, o el motivo del error. */
     @Synchronized
