@@ -14,9 +14,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 
 /** Avisos dentro de la app cuando cambian los archivos de una carpeta (subida o borrado por web). */
 object FileEvents {
@@ -70,26 +77,35 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
             if (mode == WebAuth.Mode.UNSET) {
                 return if (s.uri.startsWith("/api/")) error(Response.Status.FORBIDDEN, "Falta la configuración inicial") else redirect("/setup")
             }
-            // Con contraseña, todo lo demás exige sesión iniciada (sin contraseña, userFor() siempre deja pasar)
-            val user = WebAuth.userFor(s.cookies.read(WebAuth.COOKIE))
-            if (user == null) {
+            // Con contraseña, todo lo demás exige sesión iniciada (sin contraseña, accountFor() siempre deja pasar)
+            val account = WebAuth.accountFor(s.cookies.read(WebAuth.COOKIE))
+            if (account == null) {
                 return if (s.uri.startsWith("/api/")) error(Response.Status.UNAUTHORIZED, "Sesión caducada: vuelve a entrar")
                 else redirect("/login")
             }
-            currentUser.set(user)
+            current.set(account)
+            denied(account, s.uri)?.let { return error(Response.Status.FORBIDDEN, it) }
             when {
                 s.method == Method.GET && (s.uri == "/" || s.uri == "/index.html") -> page()
-                s.method == Method.GET && s.uri == "/api/me" -> json(JSONObject().put("user", user).put("mode", mode.name.lowercase()))
+                s.method == Method.GET && s.uri == "/api/me" -> json(JSONObject().put("user", account.user)
+                    .put("admin", account.admin).put("perms", perms(account)).put("mode", mode.name.lowercase()))
                 s.method == Method.GET && s.uri == "/api/list" -> list(s.parms["path"].orEmpty())
                 s.method == Method.GET && s.uri == "/api/download" -> download(s.parms["path"].orEmpty())
+                s.method == Method.GET && s.uri == "/api/zip" -> zip(s.parms["path"].orEmpty())
                 s.method == Method.GET && s.uri == "/api/thumb" -> thumb(s.parms["path"].orEmpty())
                 s.method == Method.PUT && s.uri == "/api/upload" -> upload(s)
                 s.method == Method.POST && s.uri == "/api/delete" -> delete(s.parms["path"].orEmpty())
                 s.method == Method.POST && s.uri == "/api/rename" -> rename(s.parms["path"].orEmpty(), s.parms["name"].orEmpty())
                 s.method == Method.POST && s.uri == "/api/mkdir" -> mkdir(s.parms["dir"].orEmpty(), s.parms["name"].orEmpty())
+                s.method == Method.GET && s.uri == "/api/play" -> json(playState())
+                s.method == Method.POST && s.uri == "/api/play" -> play(s)
+                s.method == Method.POST && s.uri == "/api/play/config" -> savePlayConfig(s)
                 s.method == Method.GET && s.uri == "/api/schedule" -> json(PowerSchedule.toJson(ctx))
                 s.method == Method.POST && s.uri == "/api/schedule" -> saveSchedule(s)
                 s.method == Method.POST && s.uri == "/api/schedule/test" -> testSchedule()
+                s.method == Method.GET && s.uri == "/api/users" -> users()
+                s.method == Method.POST && s.uri == "/api/users" -> saveUser(s)
+                s.method == Method.POST && s.uri == "/api/users/delete" -> deleteUser(s)
                 else -> text(Response.Status.NOT_FOUND, "No encontrado")
             }
         } catch (e: Exception) {
@@ -100,8 +116,24 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
 
     // ---------- Rutas ----------
 
-    private val currentUser = ThreadLocal<String>()
-    private fun who() = currentUser.get() ?: "?"
+    private val current = ThreadLocal<WebAuth.Account>()
+    private fun who() = current.get()?.user ?: "?"
+
+    /** Motivo por el que esta cuenta no puede usar una ruta, o null si puede. Las unidades se limitan en roots(). */
+    private fun denied(a: WebAuth.Account, uri: String): String? {
+        if (uri.startsWith("/api/users")) return if (a.admin) null else "Solo el administrador gestiona los usuarios"
+        val need = when {
+            uri == "/api/upload" || uri == "/api/mkdir" -> WebAuth.Perm.UPLOAD
+            uri == "/api/rename" -> WebAuth.Perm.MODIFY
+            uri == "/api/delete" -> WebAuth.Perm.DELETE
+            uri.startsWith("/api/play") -> WebAuth.Perm.PLAY
+            uri.startsWith("/api/schedule") -> WebAuth.Perm.SCHEDULE
+            else -> return null
+        }
+        return if (a.can(need)) null else "Tu usuario no tiene permiso para esto"
+    }
+
+    private fun perms(a: WebAuth.Account) = JSONArray(WebAuth.Perm.values().filter { a.can(it) }.map { it.name.lowercase() })
 
     private fun page() = asset("web/index.html")
 
@@ -201,6 +233,10 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
         val len = s.headers["content-length"]?.toLongOrNull() ?: return error(Response.Status.BAD_REQUEST, "Falta el tamaño")
         if (StatFs(dir.path).availableBytes < len + 1_000_000) return error(Response.Status.BAD_REQUEST, "No hay espacio suficiente en la unidad")
 
+        // Reemplazar un archivo que ya existe es modificarlo
+        if (File(dir, name).exists() && current.get()?.can(WebAuth.Perm.MODIFY) != true)
+            return error(Response.Status.FORBIDDEN, "Ya existe un archivo con ese nombre y tu usuario no puede reemplazarlo")
+
         // Se escribe en un archivo oculto y se renombra al terminar: la tele no ve vídeos a medias
         val part = File(dir, ".$name.part")
         val dest = File(dir, name)
@@ -260,12 +296,63 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
         val mime = android.webkit.MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
         val r = newFixedLengthResponse(Response.Status.OK, mime, f.inputStream(), f.length())
-        // Nombre con acentos/espacios: versión ASCII de respaldo + versión UTF-8 (RFC 5987)
-        val ascii = f.name.map { if (it.code in 32..126 && it != '"' && it != '\\') it else '_' }.joinToString("")
-        val utf8 = java.net.URLEncoder.encode(f.name, "UTF-8").replace("+", "%20")
-        r.addHeader("Content-Disposition", "attachment; filename=\"$ascii\"; filename*=UTF-8''$utf8")
+        attachment(r, f.name)
         Log.i(TAG, "Web: ${who()} descargó ${f.path}")
         return r
+    }
+
+    /** Nombre con acentos/espacios: versión ASCII de respaldo + versión UTF-8 (RFC 5987) */
+    private fun attachment(r: Response, name: String) {
+        val ascii = name.map { if (it.code in 32..126 && it != '"' && it != '\\') it else '_' }.joinToString("")
+        val utf8 = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        r.addHeader("Content-Disposition", "attachment; filename=\"$ascii\"; filename*=UTF-8''$utf8")
+    }
+
+    /**
+     * Descarga de una carpeta con sus subcarpetas en un zip. Se genera al vuelo mientras se envía (no ocupa sitio en la
+     * tele) y sin comprimir: los vídeos ya vienen comprimidos y así no se carga el procesador.
+     */
+    private fun zip(path: String): Response {
+        val dir = resolve(path)?.takeIf { it.isDirectory } ?: return error(Response.Status.NOT_FOUND, "La carpeta no existe")
+        val out = PipedOutputStream()
+        var failure: IOException? = null
+        val input = object : PipedInputStream(out, 256 * 1024) {
+            // Si algo falla a medias se corta la conexión: el navegador da error en vez de guardar un zip incompleto
+            private fun check(n: Int): Int { if (n < 0) failure?.let { throw it }; return n }
+            override fun read(): Int = check(super.read())
+            override fun read(b: ByteArray, off: Int, len: Int): Int = check(super.read(b, off, len))
+        }
+        thread(name = "zip") {
+            try {
+                val z = ZipOutputStream(out.buffered(64 * 1024))
+                z.setLevel(Deflater.NO_COMPRESSION)
+                addToZip(z, dir, dir.name)
+                z.close()   // solo si ha ido bien: cerrarlo escribe el índice y el zip parecería completo
+            } catch (e: Exception) {
+                failure = e as? IOException ?: IOException(e)
+                Log.w(TAG, "Web: zip de ${dir.path} interrumpido (${e.message})")
+            } finally {
+                try { out.close() } catch (_: IOException) { }
+            }
+        }
+        Log.i(TAG, "Web: ${who()} descarga la carpeta ${dir.path}")
+        return newChunkedResponse(Response.Status.OK, "application/zip", input).apply {
+            attachment(this, dir.name + ".zip")
+            closeConnection(true)
+        }
+    }
+
+    /** Añade la carpeta con lo mismo que enseña la web (sin archivos ocultos ni del sistema). */
+    private fun addToZip(z: ZipOutputStream, dir: File, name: String) {
+        z.putNextEntry(ZipEntry("$name/").apply { time = dir.lastModified() })
+        z.closeEntry()
+        for (e in UsbStorage.list(dir, includeOther = true)) {
+            val entry = "$name/${e.file.name}"
+            if (e.type == EntryType.FOLDER) { addToZip(z, e.file, entry); continue }
+            z.putNextEntry(ZipEntry(entry).apply { time = e.file.lastModified() })
+            e.file.inputStream().use { it.copyTo(z, 256 * 1024) }
+            z.closeEntry()
+        }
     }
 
     private fun delete(path: String): Response {
@@ -308,6 +395,63 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
         return json(JSONObject().put("ok", true))
     }
 
+    // ---------- Reproducción en la tele ----------
+
+    /** Nombre para mostrar de una ruta; las de unidades sin permiso no se enseñan. */
+    private fun display(path: String): String {
+        val f = resolve(path) ?: return "Contenido de otra unidad"
+        val root = UsbStorage.rootOf(f, roots())!!
+        return UsbStorage.shortName(root) + f.path.removePrefix(root.path).ifEmpty { "/" }
+    }
+
+    private fun playState(): JSONObject {
+        val st = Playback.onMain { Playback.player?.status() }
+        val folder = Playback.chosenFolder(ctx)
+        val o = JSONObject().put("autoplay", Playback.autoplay(ctx)).put("canOpen", Playback.canOpen(ctx))
+            .put("folder", if (folder.isEmpty()) "" else display(folder))
+        if (st != null) {
+            val path = st.getString("path"); st.remove("path")
+            o.put("playing", st.put("name", display(path)))
+        }
+        return o
+    }
+
+    private fun play(s: IHTTPSession): Response {
+        s.parseBody(HashMap())
+        when (val cmd = s.parms["cmd"].orEmpty()) {
+            "start" -> {
+                val f = resolve(s.parms["path"].orEmpty())?.takeIf { it.exists() } ?: return error(Response.Status.BAD_REQUEST, "Ruta no válida")
+                val dir = if (f.isDirectory) f else f.parentFile!!
+                if (Playback.playable(dir).isEmpty()) return error(Response.Status.BAD_REQUEST, "No hay vídeos ni música en esa carpeta")
+                if (!Playback.canOpen(ctx)) return error(Response.Status.BAD_REQUEST, "Falta el permiso «Mostrar sobre otras apps» en la tele")
+                Playback.onMain { Playback.open(ctx, f) }
+                Thread.sleep(1_500)   // lo que tarda en abrirse, para devolver ya el estado nuevo
+            }
+            "pause", "resume", "next", "prev", "stop" -> {
+                if (!Playback.onMain { Playback.player?.also { it.command(cmd) } != null })
+                    return error(Response.Status.BAD_REQUEST, "La tele no está reproduciendo nada")
+                Thread.sleep(400)
+            }
+            else -> return error(Response.Status.BAD_REQUEST, "Orden no válida")
+        }
+        Log.i(TAG, "Web: ${who()} reproducción: ${s.parms["cmd"]} ${s.parms["path"].orEmpty()}")
+        return json(playState())
+    }
+
+    /** "Empezar solos" (autoplay) y carpeta de arranque (folder; vacía = automática). Solo cambia lo que se envía. */
+    private fun savePlayConfig(s: IHTTPSession): Response {
+        s.parseBody(HashMap())
+        val auto = s.parms["autoplay"]?.let { it == "1" } ?: Playback.autoplay(ctx)
+        val folder = when (val p = s.parms["folder"]) {
+            null -> Playback.chosenFolder(ctx)
+            "" -> ""
+            else -> resolve(p)?.takeIf { it.isDirectory }?.path ?: return error(Response.Status.BAD_REQUEST, "Carpeta no válida")
+        }
+        Playback.save(ctx, auto, folder)
+        Log.i(TAG, "Web: ${who()} reproducción automática=$auto, carpeta '${folder.ifEmpty { "automática" }}'")
+        return json(playState())
+    }
+
     // ---------- Horario de encendido y apagado ----------
 
     private fun saveSchedule(s: IHTTPSession): Response {
@@ -330,11 +474,41 @@ class WebServer(private val ctx: Context, port: Int = PORT) : NanoHTTPD(port) {
         return json(JSONObject().put("ok", true))
     }
 
+    // ---------- Usuarios y permisos (solo el administrador) ----------
+
+    private fun users() = json(JSONObject().put("users", JSONArray(WebAuth.users().map {
+        JSONObject().put("user", it.user).put("perms", perms(it))
+    })))
+
+    private fun saveUser(s: IHTTPSession): Response {
+        s.parseBody(HashMap())
+        val user = s.parms["user"].orEmpty()
+        val perms = s.parms["perms"].orEmpty().split(",").mapNotNull { WebAuth.perm(it) }.toSet()
+        WebAuth.saveUser(s.parms["create"] == "1", user, s.parms["pass"].orEmpty(), perms)
+            ?.let { return error(Response.Status.BAD_REQUEST, it) }
+        Log.i(TAG, "Web: ${who()} guardó el usuario '${user.trim()}' con permisos $perms")
+        return users()
+    }
+
+    private fun deleteUser(s: IHTTPSession): Response {
+        s.parseBody(HashMap())
+        val user = s.parms["user"].orEmpty()
+        if (!WebAuth.removeUser(user)) return error(Response.Status.BAD_REQUEST, "El usuario no existe")
+        Log.i(TAG, "Web: ${who()} quitó el usuario '${user.trim()}'")
+        return users()
+    }
+
     // ---------- Seguridad y utilidades ----------
 
-    private fun roots(): List<File> = UsbStorage.findRoots(ctx).map { it.canonicalFile }
+    /** Unidades a las que llega quien hace la petición, según sus permisos. */
+    private fun roots(): List<File> {
+        val a = current.get() ?: return emptyList()
+        return UsbStorage.findRoots(ctx)
+            .filter { a.can(if (UsbStorage.isInternal(it)) WebAuth.Perm.INTERNAL else WebAuth.Perm.USB) }
+            .map { it.canonicalFile }
+    }
 
-    /** Solo rutas dentro de un pendrive montado o del almacenamiento interno. */
+    /** Solo rutas dentro de las unidades permitidas (roots). */
     private fun resolve(path: String): File? {
         if (path.isEmpty()) return null
         val f = File(path).canonicalFile

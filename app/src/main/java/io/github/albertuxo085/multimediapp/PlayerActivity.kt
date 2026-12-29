@@ -22,6 +22,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import org.json.JSONObject
 import java.io.File
 
 /** Reproductor a pantalla completa: reproduce la lista de la carpeta en bucle. */
@@ -30,6 +31,7 @@ class PlayerActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_LIST = "list"
         const val EXTRA_INDEX = "index"
+        private const val RETRY_MS = 5_000L
     }
 
     private lateinit var playerView: PlayerView
@@ -38,6 +40,7 @@ class PlayerActivity : AppCompatActivity() {
     private var startIndex = 0
     private var startPos = 0L
     private var consecutiveErrors = 0
+    private var hasPlayed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +85,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         ContextCompat.registerReceiver(this, unmountReceiver, f, ContextCompat.RECEIVER_EXPORTED)
         if (paths.isEmpty()) return
+        Playback.player = this
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers).build()
         FileEvents.add(webChanges)
@@ -89,18 +93,19 @@ class PlayerActivity : AppCompatActivity() {
         p.repeatMode = Player.REPEAT_MODE_ALL
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) consecutiveErrors = 0
+                if (state == Player.STATE_READY) { consecutiveErrors = 0; hasPlayed = true }
             }
             override fun onPlayerError(error: PlaybackException) {
                 consecutiveErrors++
                 val name = p.currentMediaItem?.localConfiguration?.uri?.lastPathSegment ?: ""
                 Toast.makeText(this@PlayerActivity, "No se puede reproducir: $name", Toast.LENGTH_SHORT).show()
-                if (consecutiveErrors >= paths.size || !File(paths[0]).parentFile!!.exists()) {
+                val allFailed = consecutiveErrors >= paths.size
+                if (!File(paths[0]).parentFile!!.exists() || (allFailed && !hasPlayed)) {
                     finish(); return  // pendrive extraído o ningún archivo válido
                 }
                 p.seekToNextMediaItem()
-                p.prepare()
-                p.play()
+                // Cartelería: si ya se estaba reproduciendo, un fallo pasajero no corta el bucle; se reintenta con calma
+                if (allFailed) playerView.postDelayed({ if (player === p) resume(p) }, RETRY_MS) else resume(p)
             }
         })
         p.prepare()
@@ -110,10 +115,13 @@ class PlayerActivity : AppCompatActivity() {
         player = p
     }
 
+    private fun resume(p: ExoPlayer) { p.prepare(); p.play() }
+
     override fun onStop() {
         super.onStop()
         try { unregisterReceiver(unmountReceiver) } catch (_: Exception) { }
         FileEvents.remove(webChanges)
+        if (Playback.player === this) Playback.player = null
         player?.let {
             startIndex = it.currentMediaItemIndex
             startPos = it.currentPosition
@@ -121,6 +129,28 @@ class PlayerActivity : AppCompatActivity() {
         }
         player = null
         playerView.player = null
+    }
+
+    // ---------- Mando desde la web (hilo principal) ----------
+
+    /** Lo que se está viendo, o null si aún no ha empezado. */
+    fun status(): JSONObject? = player?.let { p ->
+        JSONObject().put("path", p.currentMediaItem?.mediaId.orEmpty())
+            .put("paused", !p.playWhenReady)
+            .put("index", p.currentMediaItemIndex + 1).put("count", p.mediaItemCount)
+            .put("position", p.currentPosition).put("duration", p.duration.coerceAtLeast(0))
+    }
+
+    /** Orden de la web: pause, resume, next, prev o stop. */
+    fun command(cmd: String) {
+        val p = player ?: return
+        when (cmd) {
+            "pause" -> p.pause()
+            "resume" -> p.play()
+            "next" -> { p.seekToNextMediaItem(); p.play() }
+            "prev" -> { p.seekToPreviousMediaItem(); p.play() }
+            "stop" -> { Playback.player = null; finish() }
+        }
     }
 
     private fun item(path: String) =
@@ -135,7 +165,7 @@ class PlayerActivity : AppCompatActivity() {
         val folder = paths.firstOrNull()?.let { File(it).parentFile } ?: return@changes
         if (folder.absolutePath != dir.absolutePath) return@changes
         val desired = UsbStorage.list(folder).filter { it.isPlayable }.map { it.file.absolutePath }
-        if (desired.isEmpty()) { finish(); return@changes }
+        if (desired.isEmpty()) { Playback.emptied = folder; finish(); return@changes }
         val current = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
         for (i in current.indices.reversed()) if (current[i] !in desired) p.removeMediaItem(i)
         val kept = current.filter { it in desired }.toSet()

@@ -11,6 +11,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -39,6 +40,11 @@ class WebService : Service() {
     private var updates: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        registerReceiver(Playback.screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ServiceCompat.startForeground(
@@ -69,6 +75,7 @@ class WebService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(Playback.screenOn)
         server?.stop()
         server = null
         updates?.interrupt()
@@ -96,6 +103,7 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             WebService.start(context)
         }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) Playback.onBoot(context)
         // Al arrancar, al actualizar la app o si cambia la hora: volver a programar el horario
         PowerSchedule.schedule(context)
     }

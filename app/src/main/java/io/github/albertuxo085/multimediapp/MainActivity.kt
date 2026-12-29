@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_PATH = "path"
+        const val EXTRA_PLAY = "play"      // carpeta o archivo que hay que reproducir (orden de la web)
         private const val COLUMNS = 5
     }
 
@@ -66,7 +67,7 @@ class MainActivity : AppCompatActivity() {
     private val storageReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_MEDIA_MOUNTED -> openPath(i.data?.path)
+                Intent.ACTION_MEDIA_MOUNTED -> { openPath(i.data?.path); autoPlaySoon() }
                 else -> {
                     val gone = i.data?.path
                     if (gone != null && currentDir?.absolutePath?.startsWith(gone) == true) currentDir = null
@@ -107,11 +108,13 @@ class MainActivity : AppCompatActivity() {
         })
 
         WebService.start(this)
-        handleIntent(intent)
+        handleIntent(intent, savedInstanceState == null)
     }
 
     // Archivos subidos o borrados desde la web: refrescar la carpeta que se está viendo
     private val webChanges: (File) -> Unit = { dir ->
+        // La carpeta que se reproducía se quedó sin vídeos y han subido otro: seguir reproduciendo
+        if (Playback.emptied?.absolutePath == dir.absolutePath) playFolder(dir)
         if (currentDir?.absolutePath == dir.absolutePath) {
             val pos = grid.focusedChild?.let { grid.getChildAdapterPosition(it) }?.takeIf { it >= 0 } ?: 0
             refresh(pos)
@@ -166,7 +169,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Navegación ----------
 
-    private fun handleIntent(intent: Intent?) {
+    private fun handleIntent(intent: Intent?, fresh: Boolean = true) {
         if (!UsbStorage.hasStorageAccess(this)) {
             showPermissionPanel()
             // Primera vez: pedir el permiso directamente, sin esperar a que el usuario pulse el botón
@@ -175,6 +178,15 @@ class MainActivity : AppCompatActivity() {
         }
         android.util.Log.i("Multimediapp", "Abierta por: ${intent?.action} extras=${intent?.extras?.keySet()}")
         val path = intent?.getStringExtra(EXTRA_PATH)
+        val play = intent?.getStringExtra(EXTRA_PLAY)?.let { File(it) }
+        handler.removeCallbacks(autoPlay)
+        if (play != null) {
+            // No repetir la orden si Android vuelve a crear la pantalla
+            intent.removeExtra(EXTRA_PLAY)
+            if (play.isDirectory) playFolder(play) else play.parentFile?.let { playFolder(it, play) }
+            return
+        }
+        if (fresh && intent?.getBooleanExtra(Updater.EXTRA_UPDATE, false) != true) autoPlaySoon()
         when {
             path != null -> openPath(path)
             intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED -> waitForMount()
@@ -190,7 +202,7 @@ class MainActivity : AppCompatActivity() {
         val check = object : Runnable {
             override fun run() {
                 if (UsbStorage.findUsbRoots(this@MainActivity).isNotEmpty() || ++waitingTries >= 15) {
-                    waiting = false; currentDir = null; refresh()
+                    waiting = false; currentDir = null; refresh(); autoPlaySoon()
                 } else handler.postDelayed(this, 1000)
             }
         }
@@ -261,6 +273,7 @@ class MainActivity : AppCompatActivity() {
         val pos = adapter.items.indexOf(e)
         when (e.type) {
             EntryType.FOLDER -> {
+                handler.removeCallbacks(autoPlay)
                 focusStack.addLast(pos)
                 currentDir = e.file
                 refresh()
@@ -280,7 +293,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Reproducción automática ----------
+
+    /** Empieza sola si está activado en la web. Los avisos del USB llegan por varias vías: se espera y se lanza una vez. */
+    private fun autoPlaySoon() {
+        handler.removeCallbacks(autoPlay)
+        if (Playback.autoplay(this)) handler.postDelayed(autoPlay, 1_000)
+    }
+
+    private val autoPlay = Runnable {
+        if (isFinishing || isDestroyed || waiting || Playback.player != null || !UsbStorage.hasStorageAccess(this)) return@Runnable
+        Playback.startFolder(this)?.let { playFolder(it) }
+    }
+
+    /** Reproduce una carpeta y la deja abierta detrás, para que ATRÁS vuelva a ella. */
+    private fun playFolder(dir: File, first: File? = null) {
+        val items = Playback.playable(dir)
+        if (items.isEmpty()) return
+        focusStack.clear()
+        currentDir = dir
+        refresh()
+        startPlayer(items, items.indexOfFirst { it.file.path == first?.path })
+    }
+
     private fun startPlayer(items: List<Entry>, index: Int) {
+        handler.removeCallbacks(autoPlay)
+        Playback.emptied = null
         startActivity(Intent(this, PlayerActivity::class.java).apply {
             putStringArrayListExtra(PlayerActivity.EXTRA_LIST, ArrayList(items.map { it.file.absolutePath }))
             putExtra(PlayerActivity.EXTRA_INDEX, index.coerceAtLeast(0))
@@ -306,7 +344,8 @@ class MainActivity : AppCompatActivity() {
         val state = when (WebAuth.mode()) {
             WebAuth.Mode.UNSET -> "Sin configurar: quien abra la web primero elegirá si se entra con usuario y contraseña o sin ella."
             WebAuth.Mode.OPEN -> "Sin contraseña: cualquier equipo de la red puede entrar."
-            WebAuth.Mode.PASSWORD -> "Con usuario y contraseña (usuario «${WebAuth.configuredUser()}»)."
+            WebAuth.Mode.PASSWORD -> "Con usuario y contraseña (usuario «${WebAuth.configuredUser()}»)." +
+                WebAuth.users().let { u -> if (u.isEmpty()) "" else "\nOtros usuarios: " + u.joinToString { "«${it.user}»" } + "." }
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Acceso web")
@@ -315,7 +354,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Restablecer acceso") { _, _ ->
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("¿Restablecer el acceso web?")
-                    .setMessage("Se borrarán el usuario y la contraseña y se cerrarán las sesiones abiertas. " +
+                    .setMessage("Se borrarán los usuarios y sus contraseñas y se cerrarán las sesiones abiertas. " +
                         "La próxima vez que alguien abra la web, volverá a elegir cómo se entra.")
                     .setPositiveButton("Restablecer") { _, _ ->
                         WebAuth.reset()
@@ -423,6 +462,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Con el horario activado, pide el permiso de administrador (necesario para poner la tele en reposo). */
     private fun maybeAskAdmin() {
+        // Con la reproducción automática no se tapa la pantalla: el aviso ya sale en la web
+        if (Playback.autoplay(this)) return
         if (adminAsked || !PowerSchedule.load(this).enabled || PowerSchedule.isAdmin(this)) return
         adminAsked = true
         val i = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
