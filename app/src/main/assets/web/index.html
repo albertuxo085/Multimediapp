@@ -40,6 +40,7 @@
                  padding:7px 16px; font:inherit; font-size:14px; font-weight:600; cursor:pointer; text-decoration:none;
                  display:inline-block; transition:.15s; }
   button:hover, .btn:hover { border-color:var(--teal-l); color:var(--teal-l); }
+  button:disabled { opacity:.4; cursor:default; border-color:var(--line); color:var(--text); }
   .btn.dl { border-color:var(--teal); color:var(--teal-l); }
   .btn.dl:hover { background:var(--teal); color:#fff; }
   button.danger:hover { border-color:var(--orange); color:#ffb38a; }
@@ -96,10 +97,13 @@
   .sched h2 { margin:0 0 12px; font-size:17px; }
   .sched .row { display:flex; flex-wrap:wrap; gap:18px; align-items:center; margin-bottom:12px; }
   .sched label { display:flex; align-items:center; gap:6px; cursor:pointer; }
-  .sched input[type=time] { background:var(--card2); color:var(--text); border:1.5px solid var(--line); border-radius:10px;
+  .sched input[type=time], .sched input[type=text], .sched input[type=password] { background:var(--card2); color:var(--text); border:1.5px solid var(--line); border-radius:10px;
                              padding:6px 10px; font:inherit; color-scheme:dark; }
   .sched .days label { background:var(--card2); border:1.5px solid var(--line); border-radius:999px; padding:4px 12px; }
   .sched .days input { accent-color:var(--teal); }
+  .sched h3 { margin:16px 0 12px; font-size:15px; }
+  .sched table { margin-bottom:14px; }
+  .sched .tag { display:inline-block; background:var(--card2); border:1px solid var(--line); border-radius:999px; padding:1px 10px; margin:2px 4px 2px 0; font-size:12px; }
   .sched .st { color:var(--dim); font-size:13px; }
   .sched .warn { color:#ffb38a; }
   .sched code { color:var(--teal-l); background:var(--card2); padding:1px 6px; border-radius:5px; word-break:break-all; }
@@ -161,6 +165,29 @@
     </div>
   </div>
 
+  <div class="panel sched" id="play" hidden>
+    <h2>▶ Reproducción en la tele</h2>
+    <div class="row">
+      <div id="pNow" style="flex:1; min-width:220px"></div>
+      <div>
+        <button data-cmd="prev" title="Anterior">⏮</button>
+        <button data-cmd="pause" id="pPause">⏸ Pausar</button>
+        <button data-cmd="next" title="Siguiente">⏭</button>
+        <button data-cmd="stop">⏹ Parar</button>
+      </div>
+    </div>
+    <div class="row">
+      <button id="pHere">▶ Reproducir la carpeta abierta</button>
+      <label><input type="checkbox" class="sel" id="pAuto"> Empezar solos al encender la tele, abrir la app o conectar el USB</label>
+    </div>
+    <div class="row" style="margin-bottom:0">
+      <span class="st" id="pFolder"></span>
+      <button id="pUse">Arrancar con la carpeta abierta</button>
+      <button id="pReset">Elegir automáticamente</button>
+    </div>
+    <div class="st warn" id="pWarn"></div>
+  </div>
+
   <div class="panel" id="uploadBox" hidden>
     <div id="drop">
       <span class="ico">⬆</span>
@@ -196,6 +223,26 @@
     </div>
     <div class="st" id="sSt"></div>
   </div>
+
+  <div class="panel sched" id="users" hidden>
+    <h2>👥 Usuarios y permisos</h2>
+    <div id="uList"></div>
+    <button id="uNew">＋ Nuevo usuario</button>
+    <form id="uForm" autocomplete="off" hidden>
+      <h3 id="uTitle"></h3>
+      <div class="row">
+        <input type="text" id="uName" placeholder="Usuario" maxlength="32" autocomplete="off" required>
+        <input type="password" id="uPass" minlength="6" maxlength="128" autocomplete="new-password">
+        <input type="password" id="uPass2" placeholder="Repite la contraseña" minlength="6" maxlength="128" autocomplete="new-password">
+      </div>
+      <div class="row days" id="uPerms"></div>
+      <div class="row">
+        <button id="uSave">Guardar</button>
+        <button type="button" id="uCancel">Cancelar</button>
+      </div>
+      <div class="st">Todos pueden ver y descargar lo que haya en las unidades que marques.</div>
+    </form>
+  </div>
 </main>
 <footer>
   <svg viewBox="0 0 1440 70" preserveAspectRatio="none" aria-hidden="true">
@@ -208,6 +255,8 @@
 <script>
 const $ = id => document.getElementById(id);
 let cur = { path: "" };
+let me = { admin: false, perms: [] };          // usuario conectado y sus permisos (el servidor también los comprueba)
+const can = p => me.perms.includes(p);
 const sel = new Set();   // rutas de archivos marcados para borrar
 const icons = { folder:"📁", video:"🎬", image:"🖼", audio:"🎵", other:"📄" };
 
@@ -241,8 +290,10 @@ async function load(path) {
 
 function render(d) {
   const has = !!d.path;
-  $("uploadBox").hidden = !has;
-  $("mk").hidden = !has;
+  // Solo se puede arrancar con una carpeta que tenga vídeos o música
+  $("pHere").disabled = $("pUse").disabled = !(d.entries || []).some(e => e.type === "video" || e.type === "audio");
+  $("uploadBox").hidden = !has || !can("upload");
+  $("mk").hidden = !has || !can("upload");
   $("up").hidden = d.parent == null;
   $("spaceBox").hidden = !has;
   if (!has) {
@@ -256,11 +307,17 @@ function render(d) {
   $("space").textContent = `Libre: ${size(d.free)} de ${size(d.total)}`;
   $("meter").style.width = (100 * (1 - d.free / d.total)).toFixed(1) + "%";
   if (!d.entries.length) { $("list").innerHTML = viewBar() + '<div class="empty">Carpeta vacía</div>'; bindRows(); return; }
-  const dl = e => `<a class="btn dl" href="/api/download?path=${encodeURIComponent(e.path)}" download="${esc(e.name)}">Descargar</a>`;
-  const del = e => `<button class="danger" data-del="${esc(e.path)}" data-n="${esc(e.name)}">Borrar</button>`;
-  const box = e => e.type === "folder" ? "" :
+  // Las carpetas se descargan enteras en un zip
+  const dl = e => e.type === "folder"
+    ? `<a class="btn dl" href="/api/zip?path=${encodeURIComponent(e.path)}" download="${esc(e.name)}.zip" title="Descarga la carpeta entera en un zip">Descargar</a>`
+    : `<a class="btn dl" href="/api/download?path=${encodeURIComponent(e.path)}" download="${esc(e.name)}">Descargar</a>`;
+  const del = e => !can("delete") ? "" : `<button class="danger" data-del="${esc(e.path)}" data-n="${esc(e.name)}">Borrar</button>`;
+  const box = e => e.type === "folder" || !can("delete") ? "" :
     `<input type="checkbox" class="sel" data-sel="${esc(e.path)}" title="Seleccionar" ${sel.has(e.path) ? "checked" : ""}>`;
-  const ren = e => `<button class="ren" title="Cambiar el nombre" data-ren="${esc(e.path)}" data-n="${esc(e.name)}" data-dir="${e.type === "folder" ? 1 : 0}">✏️</button>`;
+  // Reproducir en la tele a partir de este archivo
+  const ply = e => !can("play") || (e.type !== "video" && e.type !== "audio") ? "" :
+    `<button title="Reproducir en la tele desde este" data-play="${esc(e.path)}">▶</button> `;
+  const ren = e => !can("modify") ? "" : `<button class="ren" title="Cambiar el nombre" data-ren="${esc(e.path)}" data-n="${esc(e.name)}" data-dir="${e.type === "folder" ? 1 : 0}">✏️</button>`;
   if (view === "grid") {
     $("list").innerHTML = viewBar() + '<div class="grid">' + d.entries.map(e => {
       const media = e.type === "video" || e.type === "image";
@@ -271,7 +328,7 @@ function render(d) {
         ${box(e)}<div class="thumb">${thumb}${e.type === "video" ? '<span class="play">▶</span>' : ""}</div>
         <div class="cap"><div class="nm" title="${esc(e.name)}">${esc(e.name)}</div>
           <div class="meta">${e.type === "folder" ? "Carpeta" : size(e.size)} · ${date(e.modified)}</div></div>
-        <div class="acts">${e.type === "folder" ? "" : dl(e)}${ren(e)}${del(e)}</div></div>`;
+        <div class="acts">${ply(e)}${dl(e)}${ren(e)}${del(e)}</div></div>`;
     }).join("") + "</div>";
     bindRows(); return;
   }
@@ -280,7 +337,7 @@ function render(d) {
       <td class="c">${box(e)}</td><td class="n">${icons[e.type] || "📄"} ${esc(e.name)}</td>
       <td class="r hide-s">${e.type === "folder" ? "" : size(e.size)}</td>
       <td class="r hide-s">${date(e.modified)}</td>
-      <td class="r">${e.type === "folder" ? "" : dl(e)}${ren(e)}${del(e)}</td></tr>`).join("") + "</table>";
+      <td class="r">${ply(e)}${dl(e)}${ren(e)}${del(e)}</td></tr>`).join("") + "</table>";
   bindRows();
 }
 
@@ -290,7 +347,7 @@ try { view = localStorage.getItem("mmappView") || "list"; } catch {}
 function viewBar() {
   const files = (cur.entries || []).filter(e => e.type !== "folder");
   const all = files.length > 0 && files.every(e => sel.has(e.path));
-  const selBar = files.length ? `<div class="selbar">
+  const selBar = files.length && can("delete") ? `<div class="selbar">
       <label><input type="checkbox" class="sel" id="selAll" ${all ? "checked" : ""}> Seleccionar todo</label>
       ${sel.size ? `<button class="danger fill" id="delSel">🗑 Borrar seleccionados (${sel.size})</button>` : ""}</div>` : "";
   return `<div class="views">${selBar}<span>Ver como</span>
@@ -327,6 +384,7 @@ function bindRows() {
     if (fails.length) alert("No se pudieron borrar:\n" + fails.join("\n"));
     load();
   };
+  document.querySelectorAll("[data-play]").forEach(b => b.onclick = () => playCmd("/api/play", { cmd:"start", path: b.dataset.play }));
   document.querySelectorAll("tr.dir td.n").forEach(td => td.onclick = () => load(td.parentElement.dataset.p));
   document.querySelectorAll(".card.dir .thumb, .card.dir .cap").forEach(el => el.onclick = () => load(el.parentElement.dataset.p));
   // Cambiar nombre: se edita solo el nombre; la extensión (.mp4…) se conserva
@@ -366,7 +424,9 @@ let busy = Promise.resolve();
 function queue(files) {
   const dir = cur.path;
   for (const f of files) {
-    if (cur.entries && cur.entries.some(x => x.name === f.name) && !confirm(`«${f.name}» ya existe en esta carpeta. ¿Reemplazarlo?`)) continue;
+    const exists = cur.entries && cur.entries.some(x => x.name === f.name);
+    if (exists && !can("modify")) { alert(`«${f.name}» ya existe y tu usuario no puede reemplazarlo.`); continue; }
+    if (exists && !confirm(`«${f.name}» ya existe en esta carpeta. ¿Reemplazarlo?`)) continue;
     const el = document.createElement("div");
     el.className = "item";
     el.innerHTML = `${esc(f.name)} <span class="space">(${size(f.size)}) · en espera</span><div class="prog"><div></div></div>`;
@@ -399,11 +459,45 @@ function send(f, dir, el) {
 }
 
 // Usuario conectado y cierre de sesión
-api("/api/me").then(d => {
-  if (d.mode === "open") { $("me").innerHTML = "<b>Acceso libre</b>"; $("out").hidden = true; }
-  else $("me").innerHTML = `Usuario: <b>${esc(d.user)}</b>`;
-}).catch(() => {});
+async function start() {
+  try { me = await api("/api/me"); } catch { return; }
+  if (me.mode === "open") { $("me").innerHTML = "<b>Acceso libre</b>"; $("out").hidden = true; }
+  else $("me").innerHTML = `Usuario: <b>${esc(me.user)}</b>`;
+  load("");
+  if (can("play")) refreshPlay(true);
+  if (can("schedule")) api("/api/schedule").then(showSched).catch(() => {});
+  if (me.admin && me.mode === "password") api("/api/users").then(showUsers).catch(() => {});
+}
 $("out").onclick = async () => { await fetch("/api/logout", { method:"POST" }).catch(() => {}); location.href = "/login"; };
+
+// ---------- Reproducción en la tele ----------
+function clock(ms) { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+function showPlay(d) {
+  const p = d.playing;
+  $("play").hidden = false;
+  $("pNow").innerHTML = p
+    ? `${p.paused ? "⏸ En pausa" : "▶ Reproduciendo"}: <b>${esc(p.name)}</b><div class="st">Vídeo ${p.index} de ${p.count} · ${clock(p.position)} de ${clock(p.duration)} · en bucle</div>`
+    : "La tele no está reproduciendo nada.";
+  document.querySelectorAll("[data-cmd]").forEach(b => b.disabled = !p);
+  $("pPause").dataset.cmd = p && p.paused ? "resume" : "pause";
+  $("pPause").textContent = p && p.paused ? "▶ Seguir" : "⏸ Pausar";
+  $("pAuto").checked = d.autoplay;
+  $("pFolder").innerHTML = `Carpeta de arranque: <b>${d.folder ? esc(d.folder) : "automática (la primera que tenga vídeos)"}</b>`;
+  $("pReset").hidden = !d.folder;
+  $("pWarn").textContent = d.canOpen ? "" : "⚠ Falta el permiso «Mostrar sobre otras apps» en la tele: la app no puede abrirse sola.";
+}
+async function playCmd(url, params) {
+  try { showPlay(await api(url, { method:"POST", body: new URLSearchParams(params) })); } catch (e) { alert(e.message); }
+}
+async function refreshPlay(loop) {
+  if (!document.hidden) try { showPlay(await api("/api/play")); } catch {}
+  if (loop) setTimeout(() => refreshPlay(true), 5000);
+}
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => playCmd("/api/play", { cmd: b.dataset.cmd }));
+$("pHere").onclick = () => playCmd("/api/play", { cmd:"start", path: cur.path });
+$("pAuto").onchange = e => playCmd("/api/play/config", { autoplay: e.target.checked ? "1" : "0" });
+$("pUse").onclick = () => playCmd("/api/play/config", { folder: cur.path });
+$("pReset").onclick = () => playCmd("/api/play/config", { folder: "" });
 
 // ---------- Horario de la tele ----------
 const DAYS = [[2,"L"],[3,"M"],[4,"X"],[5,"J"],[6,"V"],[7,"S"],[1,"D"]];   // números de Calendar de Android
@@ -419,7 +513,6 @@ function showSched(d) {
   $("sSt").innerHTML = st;
   $("sTest").disabled = !d.admin;
 }
-api("/api/schedule").then(showSched).catch(() => {});
 $("sSave").onclick = async () => {
   const days = [...document.querySelectorAll("[data-day]:checked")].map(c => c.dataset.day).join(",");
   const body = new URLSearchParams({ enabled: $("sEn").checked ? "1" : "0", on: $("sOn").value, off: $("sOff").value, days });
@@ -432,7 +525,49 @@ $("sTest").onclick = async () => {
   catch (e) { alert(e.message); }
 };
 
-load("");
+// ---------- Usuarios y permisos (solo el administrador) ----------
+const PERMS = { usb:"Ver el USB", internal:"Ver el almacenamiento interno", upload:"Subir y crear carpetas",
+                modify:"Renombrar y reemplazar", delete:"Borrar", play:"Controlar la reproducción", schedule:"Horario de la tele" };
+$("uPerms").innerHTML = Object.entries(PERMS).map(([k, t]) => `<label><input type="checkbox" data-perm="${k}"> ${t}</label>`).join("");
+let users = [], editing = null;                // editing: nombre del usuario que se edita, o null si es nuevo
+
+function showUsers(d) {
+  users = d.users;
+  $("users").hidden = false; $("uForm").hidden = true; $("uNew").hidden = false;
+  $("uList").innerHTML = `<table><tr><td class="n">👤 ${esc(me.user)}</td><td><span class="tag">Administrador: puede todo</span></td><td></td></tr>` +
+    users.map((u, i) => `<tr><td class="n">👤 ${esc(u.user)}</td><td>${u.perms.map(p => `<span class="tag">${PERMS[p]}</span>`).join("")}</td>
+      <td class="r"><button data-uedit="${i}">Editar</button> <button class="danger" data-udel="${i}">Quitar</button></td></tr>`).join("") + "</table>";
+  document.querySelectorAll("[data-uedit]").forEach(b => b.onclick = () => editUser(users[b.dataset.uedit]));
+  document.querySelectorAll("[data-udel]").forEach(b => b.onclick = async () => {
+    const u = users[b.dataset.udel].user;
+    if (!confirm(`¿Quitar el usuario «${u}»? Dejará de poder entrar.`)) return;
+    try { showUsers(await api("/api/users/delete", { method:"POST", body: new URLSearchParams({ user: u }) })); }
+    catch (e) { alert(e.message); }
+  });
+}
+function editUser(u) {
+  editing = u ? u.user : null;
+  $("uForm").hidden = false; $("uNew").hidden = true;
+  $("uTitle").textContent = u ? `Editar «${u.user}»` : "Nuevo usuario";
+  $("uName").value = u ? u.user : ""; $("uName").disabled = !!u;
+  $("uPass").value = $("uPass2").value = ""; $("uPass").required = $("uPass2").required = !u;
+  $("uPass").placeholder = u ? "Contraseña nueva (vacía: no cambia)" : "Contraseña (mín. 6)";
+  $("uPass").size = 30;
+  const perms = u ? u.perms : ["usb", "upload", "modify", "delete"];   // por defecto, gestionar solo el USB
+  document.querySelectorAll("[data-perm]").forEach(c => c.checked = perms.includes(c.dataset.perm));
+  (u ? $("uPass") : $("uName")).focus();
+}
+$("uNew").onclick = () => editUser(null);
+$("uCancel").onclick = () => { $("uForm").hidden = true; $("uNew").hidden = false; };
+$("uForm").onsubmit = async e => {
+  e.preventDefault();
+  if ($("uPass").value !== $("uPass2").value) { alert("Las contraseñas no coinciden"); return; }
+  const perms = [...document.querySelectorAll("[data-perm]:checked")].map(c => c.dataset.perm).join(",");
+  const body = new URLSearchParams({ create: editing === null ? "1" : "0", user: editing ?? $("uName").value, pass: $("uPass").value, perms });
+  try { showUsers(await api("/api/users", { method:"POST", body })); } catch (e) { alert(e.message); }
+};
+
+start();
 </script>
 </body>
 </html>
