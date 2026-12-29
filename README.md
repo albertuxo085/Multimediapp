@@ -25,12 +25,16 @@ Reproduce en bucle el pendrive o el almacenamiento interno de la tele y gestiona
 **Servidor multimedia web**
 - Al instalarla, levanta una web en la IP de la tele: **`http://IP_DE_LA_TELE:8080`** (aparece en el pie de
   pantalla y en el botón **Acceso web**).
-- Desde cualquier navegador de la red: **subir** vídeos (arrastrar y soltar, con progreso), **descargar**,
+- Desde cualquier navegador de la red: **subir** vídeos (arrastrar y soltar, con progreso), **descargar** (las carpetas, en zip),
   **renombrar**, **borrar** (también varios a la vez, marcándolos) y crear carpetas.
 - Vista en **lista** o en **miniaturas** (fotograma de cada vídeo).
 - Lo que se sube entra solo en la reproducción, sin cortar el vídeo actual.
 - **Acceso con usuario y contraseña**, que se crea la primera vez que se abre la web (la contraseña se guarda solo
   como hash PBKDF2; bloqueo tras 5 intentos fallidos; sesiones de 12 h).
+  - **Reproducción desde la web**: ver qué hay en pantalla, pausar, cambiar de vídeo, parar o reproducir otra carpeta, y elegir
+    si los vídeos **empiezan solos** al encender la tele, abrir la app o conectar el USB (y con qué carpeta).
+  - El administrador puede crear **más usuarios y elegir sus permisos**: ver el USB, ver el almacenamiento interno, subir,
+    renombrar y reemplazar, borrar, controlar la reproducción y cambiar el horario de la tele.
   - Se restablece desde la propia tele: botón **Acceso web → Restablecer acceso**.
 - Solo acepta conexiones de la red local y solo da acceso a los pendrives y al almacenamiento interno.
 - **Siempre en modo oscuro.**
