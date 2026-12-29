@@ -72,6 +72,7 @@
         <activity
             android:name=".PlayerActivity"
             android:exported="false"
+            android:launchMode="singleTop"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.Multimediapp.Fullscreen"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize" />
